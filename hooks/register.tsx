@@ -194,6 +194,138 @@ const applyRulesOff = (off: readonly unknown[]): void => {
 /** How often each rule's check fired this session, by rule id. */
 export const ruleHits: Record<string, number> = {}
 
+// ---------------------------------------------------------------------------
+// Modes: switchable skill packs (Design, Architecture, Analysis). Off by
+// default, kept across chats, and independent of /muka smart and of every
+// rule: a mode's note rides the first prompt, never the cached mukaRules block.
+
+/** One mode: its id, title, icon, skill, the list line, the note it sends, the line a helper gets, and the files its check watches. */
+export type Mode = { id: string; title: string; icon: string; skill: string; what: string; note: string; brief: string; files?: RegExp }
+
+/** The modes, in the order they are listed and sent. */
+export const MODES: Mode[] = [
+  {
+    id: 'design',
+    title: 'Design',
+    icon: '🎨',
+    skill: 'muka:design',
+    files: /\.(tsx|jsx|vue|svelte|html|css|scss|sass|less|astro)$/i,
+    what: 'interfaces follow the design skill: the project\'s design system first, checked in the browser at phone and desktop widths',
+    note: 'Design mode is on. Before you design, build or change any interface, load the `muka:design` skill and follow it: the project\'s own design system comes first, and you look at the result in the browser or a screenshot at phone and desktop widths before calling it done.',
+    brief: 'Design mode is on: if your piece touches interface files, load the `muka:design` skill first and follow it.',
+  },
+  {
+    id: 'architecture',
+    title: 'Architecture',
+    icon: '🏛',
+    skill: 'muka:architecture',
+    what: 'structural decisions follow the architecture skill and are written down before building',
+    note: 'Architecture mode is on. Before you decide how a system or feature is structured (components, data model, interfaces, hosting, a migration), load the `muka:architecture` skill and follow it; write the decision down before building on it.',
+    brief: 'Architecture mode is on: if your piece involves a structural decision, load the `muka:architecture` skill first and follow it.',
+  },
+  {
+    id: 'analysis',
+    title: 'Analysis',
+    icon: '🔎',
+    skill: 'muka:analysis',
+    what: 'a need or an existing system is analysed with the analysis skill before anything is proposed or built',
+    note: 'Analysis mode is on. Before you propose or build, load the `muka:analysis` skill and analyse the need or the existing system first: who uses it, what happens today, the data, the rules, the requirements and the open questions.',
+    brief: 'Analysis mode is on: if your piece starts from an unclear need or an unfamiliar system, load the `muka:analysis` skill first and follow it.',
+  },
+]
+
+/** The modes among these ids, in registry order (unknown ids dropped). */
+const modesOf = (ids: readonly string[]): Mode[] => MODES.filter(m => ids.includes(m.id))
+
+/** The note for these modes, one line each; '' for none. */
+export const modesNote = (ids: readonly string[]): string => {
+  const list = modesOf(ids)
+  return list.length === 0 ? '' : ['Muka modes (the user switched these on; /muka mode <id> off turns one off):', ...list.map(m => `- ${m.icon} ${m.note}`)].join('\n')
+}
+
+/** The lines a helper gets with its brief, one per mode; '' for none. */
+export const modeBrief = (ids: readonly string[]): string => {
+  const list = modesOf(ids)
+  return list.length === 0 ? '' : ['Muka modes:', ...list.map(m => `- ${m.brief}`)].join('\n')
+}
+
+/** The note when modes whose note was sent in this chat are switched off. */
+export const modeOffNote = (ids: readonly string[]): string => {
+  const list = modesOf(ids)
+  if (list.length === 0) return ''
+  const one = list.length === 1
+  const names = one ? list[0]!.title : `${list.slice(0, -1).map(m => m.title).join(', ')} and ${list.at(-1)!.title}`
+  return `Muka: ${names} ${one ? 'mode is' : 'modes are'} now off and no longer ${one ? 'applies' : 'apply'} in this chat.`
+}
+
+/** The design check's note: an interface file was edited without the design skill loaded. */
+export const DESIGN_CHECK_NOTE =
+  'Muka design check: you edited an interface file without loading the `muka:design` skill. Load it now, check your change against it, and look at the result in the browser or a screenshot at phone and desktop widths before calling it done.'
+
+/** What the engine reads in place of a Muka mode skill while that mode is off. */
+export const modeOffStub = (mode: Mode): string =>
+  `Muka: ${mode.title} mode is off, so the \`${mode.skill}\` skill is not in use. Carry on without it. The user switches it on with /muka mode ${mode.id} on.`
+
+/** The modes switched on (/muka mode <id> on, the panel); kept in the store as 'modesOn'. */
+let modesOn: string[] = []
+/** The modes whose note this conversation has had, and who has loaded which mode's skill (agent|mode). */
+const modesSent = new Set<string>()
+const modeLoaded = new Set<string>()
+/** The design checks told this prompt (agent|mode). */
+const modeNoted = new Set<string>()
+
+/** How often each mode's check fired this session, by mode id. */
+export const modeHits: Record<string, number> = {}
+
+/** Takes the stored list of modes: unknown ids are dropped. */
+const applyModesOn = (ids: unknown): void => {
+  const list = Array.isArray(ids) ? ids : []
+  modesOn = MODES.map(m => m.id).filter(id => list.includes(id))
+}
+
+/** A mode id as typed: its own id, or arch for architecture; undefined if unknown. */
+const modeIdOf = (word: string | undefined): string | undefined => {
+  const w = word === 'arch' ? 'architecture' : word
+  return MODES.find(m => m.id === w)?.id
+}
+
+/** /muka modes: every mode, whether it is on, its skill, and how often its check fired. */
+export const modesList = (): string =>
+  [
+    `Muka modes (off unless you switch them on, kept across chats); ${modesOn.length} of ${MODES.length} switched on:`,
+    ...MODES.map(m => `- ${modesOn.includes(m.id) ? 'ON ' : 'OFF'} ${m.id}: ${m.icon} ${m.title} · skill ${m.skill}${m.files ? ` · checked: ${modeHits[m.id] ?? 0}` : ''} · ${m.what}`),
+    'Switch one: /muka mode <id> on|off; all: /muka mode all on|off; shortcuts: /muka design, /muka architecture (or arch), /muka analysis. The Rules tab (🧠) and the Menu have the same switches.',
+  ].join('\n')
+
+/**
+ * Switches modes on or off (/muka mode <id> on|off, the panel). A mode switched
+ * on tells this chat at once; one switched off says so only if its note was
+ * sent in this conversation. Nothing in the prompt prefix changes.
+ */
+export const setModes = async ($: EngineInterface, ids: readonly string[], want: boolean): Promise<{ text: string }> => {
+  const picked = modesOf(ids)
+  if (picked.length === 0) return { text: `Muka has no mode ${ids.join(', ')}. The modes: ${MODES.map(m => m.id).join(', ')}.` }
+  const changed = picked.filter(m => modesOn.includes(m.id) !== want)
+  const pickedIds = picked.map(m => m.id)
+  applyModesOn(want ? [...modesOn, ...pickedIds] : modesOn.filter(id => !pickedIds.includes(id)))
+  await $.store.set('modesOn', modesOn)
+  let note = ''
+  if (want) {
+    note = modesNote(changed.map(m => m.id))
+    for (const m of changed) modesSent.add(m.id)
+  } else {
+    const told = changed.filter(m => modesSent.has(m.id)).map(m => m.id)
+    note = modeOffNote(told)
+    for (const id of told) modesSent.delete(id)
+  }
+  if (note) {
+    ctxSeen.notes += note.length
+    await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: note }] } }).catch(() => undefined)
+  }
+  const names = picked.map(m => `${m.icon} ${m.title}`).join(', ')
+  return { text: `Muka mode${picked.length === 1 ? '' : 's'} ${want ? 'on' : 'off'}: ${names}.` }
+}
+
 // Smart: the rules are on in every chat unless /muka smart off turned them off.
 let isSmart = true
 const BAR_WIDTH = 10
@@ -4537,6 +4669,31 @@ const tellStarter = async ($: EngineInterface, parentId: string | undefined, sta
   await update($, steer, l => [...l, steerNote].slice(-20))
 }
 
+/** A Skill call names a mode's skill (`muka:<id>` or `<id>`): the mode it loads, or undefined. */
+export const modeOfSkill = (skill: unknown): string | undefined => {
+  if (typeof skill !== 'string') return undefined
+  const s = skill.trim().toLowerCase()
+  return MODES.find(m => s === m.skill || s === m.id)?.id
+}
+
+/**
+ * The mode checks for one edit: an interface file changed (inside the project,
+ * not a scratch file) by an agent that has not loaded the mode's skill brings
+ * the design note to that agent, once per prompt.
+ */
+const checkModes = async ($: EngineInterface, agentId: string | undefined, who: string, path: string): Promise<void> => {
+  if (isScratchPath(path) || isOutside(path, projectRoot)) return
+  for (const m of MODES) {
+    if (!m.files || !modesOn.includes(m.id) || !m.files.test(path)) continue
+    const key = `${agentId ?? 'main'}|${m.id}`
+    if (modeLoaded.has(key) || modeNoted.has(key)) continue
+    modeNoted.add(key)
+    await tellStarter($, agentId, who, DESIGN_CHECK_NOTE)
+    modeHits[m.id] = (modeHits[m.id] ?? 0) + 1
+    await addNotice($, 'waste', who, `${m.title} mode: edited ${baseName(path)} without loading ${m.skill}`).catch(() => undefined)
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Helper model guard: the rules' helper models, kept before a helper starts.
 
@@ -4758,6 +4915,7 @@ const mukaStatus = async (_$: EngineInterface): Promise<{ text: string }> => ({
     `- Panel: ${isOn ? 'on' : 'off'} (/muka on, /muka off)`,
     `- Smart rules: ${isSmart ? 'on' : 'off'} (/muka smart, /muka smart off)`,
     `- Rules switched on: ${RULES.length - rulesOff.length} of ${RULES.length} (/muka rules, /muka rule <id> on|off)`,
+    `- Modes: ${modesOn.length ? MODES.filter(m => modesOn.includes(m.id)).map(m => `${m.icon} ${m.title}`).join(', ') : 'none on'} (/muka modes, /muka mode <id> on|off)`,
     `- Delete guard: ${isGuardOn ? 'on' : 'off'} (/muka guard on, /muka guard off)`,
     `- Pings: ${pingsOn ? 'on' : 'off'} (/muka ping on, /muka ping off)`,
     `- Motion: ${motionOn ? 'on' : 'off'} (/muka motion on, /muka motion off)`,
@@ -5102,6 +5260,22 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
     const label = `${isYesterday ? 'yesterday' : 'today'} (${DAYS[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1})`
     return { text: recapText(entries, label) }
   }
+  if (words[0] === 'modes') return { text: modesList() }
+  if (words[0] === 'mode') {
+    const id = words[1]
+    if (id === undefined) return { text: modesList() }
+    const ids = id === 'all' ? MODES.map(m => m.id) : [modeIdOf(id)].filter((x): x is string => x !== undefined)
+    if (ids.length === 0) return { text: `Muka has no mode ${id}. The modes: ${MODES.map(m => m.id).join(', ')}.` }
+    if (words[2] !== undefined && words[2] !== 'on' && words[2] !== 'off') return { text: `Use /muka mode ${id} on or /muka mode ${id} off.` }
+    // No on|off: the mode flips (all: on unless every mode is on).
+    const want = words[2] === 'on' ? true : words[2] === 'off' ? false : id === 'all' ? modesOn.length < MODES.length : !modesOn.includes(ids[0]!)
+    return setModes($, ids, want)
+  }
+  if (words[0] !== undefined && (words[0] === 'arch' || MODES.some(m => m.id === words[0]))) {
+    const ids = [modeIdOf(words[0])!]
+    if (words[1] !== undefined && words[1] !== 'on' && words[1] !== 'off') return { text: `Use /muka ${words[0]} on or /muka ${words[0]} off.` }
+    return setModes($, ids, words[1] === 'on' ? true : words[1] === 'off' ? false : !modesOn.includes(ids[0]!))
+  }
   if (words[0] === 'smart') return setSmart($, words[1] !== 'off')
   if (words[0] === 'rules' && words[1] === undefined) return { text: rulesList() }
   if (words[0] === 'rules' && (words[1] === 'on' || words[1] === 'off')) return setRules($, RULES.map(r => r.id), words[1] === 'on')
@@ -5290,7 +5464,7 @@ export const register: Register = on => {
     const started = await next(e)
     await $.command.register({
       name: 'muka',
-      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
+      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
     })
     // On in every chat unless /savvy off turned it off; the delete guard is off
     // (it never asks) unless /savvy guard on turned it on.
@@ -5316,6 +5490,11 @@ export const register: Register = on => {
     const storedOff = await $.store.get('rulesOff').catch(() => undefined)
     applyRulesOff(Array.isArray(storedOff) ? storedOff : [])
     for (const k of Object.keys(ruleHits)) delete ruleHits[k]
+    applyModesOn(await $.store.get('modesOn').catch(() => undefined))
+    for (const k of Object.keys(modeHits)) delete modeHits[k]
+    modesSent.clear()
+    modeLoaded.clear()
+    modeNoted.clear()
     pendingPrompt.length = 0
     mainCalls = 0
     sizeAsked = false
@@ -5356,6 +5535,25 @@ export const register: Register = on => {
 
   on('command.run', { command: 'muka' }, ($, e) => runCommand($, e.args))
 
+  // Muka's own mode skills ship with the plugin: while their mode is off, the engine reads a short stub instead.
+  try {
+    on('skill.prompt', async ($, e, next) => {
+      try {
+        const name = e.skill.trim().toLowerCase()
+        const prefixed = name.startsWith('muka:')
+        if (prefixed || e.pluginName === 'muka') {
+          const mode = MODES.find(m => m.id === (prefixed ? name.slice(5) : name))
+          if (mode && !modesOn.includes(mode.id)) return { text: modeOffStub(mode) }
+        }
+      } catch {
+        // Best effort: the skill reads as it is.
+      }
+      return next(e)
+    }).catch(($, e, next) => next(e))
+  } catch {
+    // An engine without this event leaves the skills as they are.
+  }
+
   // A phone or the desktop app joined: kept so /muka phone can say who came.
   on('session.attach', async ($, e, next) => {
     phoneAttaches.push({ surface: String(e.surface), clientId: e.clientId, at: Date.now(), columns: e.viewport?.columns })
@@ -5391,6 +5589,12 @@ export const register: Register = on => {
             const tune = sizingNote(await readLogDays($, 7).catch(() => []))
             if (tune) extra.push(tune)
           }
+        }
+        // The modes switched on: their note, once per conversation (again after a compaction).
+        const unsent = modesOn.filter(id => !modesSent.has(id))
+        if (unsent.length > 0) {
+          for (const id of unsent) modesSent.add(id)
+          extra.push(modesNote(unsent))
         }
         if (ruleOn('large') && !largeSent && looksLarge(e.text)) {
           largeSent = true
@@ -5458,6 +5662,10 @@ ${largeText(rulesOff)}`)
 
 ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
+      }
+      // The modes switched on: a helper that writes code gets one line per mode, whatever the rules say.
+      if (modesOn.length > 0 && !READERS.has(e.subagentType) && e.subagentType !== 'fork') {
+        call = { ...call, prompt: `${call.prompt}\n\n${modeBrief(modesOn)}` }
       }
       const want = modelGuardOn ? guardModel(e.subagentType, e.model) : undefined
       if (want) {
@@ -5587,6 +5795,15 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     } catch {
       // Best effort.
     }
+    // A Skill call for a mode's skill: that agent has loaded the mode.
+    try {
+      if (e.tool === 'Skill' && ran.deny === undefined && ran.isError !== true) {
+        const id = modeOfSkill(args.skill)
+        if (id) modeLoaded.add(`${e.agentId ?? 'main'}|${id}`)
+      }
+    } catch {
+      // Best effort.
+    }
     // A note sent from the Steer tab rides on this result: the agent reads it
     // at once and keeps working, with nothing interrupted.
     let out = ran
@@ -5685,6 +5902,10 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         if (path && (e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit')) {
           await recordChange($, path, who, e.tool, args)
           if (isOutside(path, projectRoot)) await addNotice($, 'outside', who, `${e.tool} ${path} is outside the project folder`)
+        }
+        // Modes: an interface file edited before the mode's skill was loaded.
+        if (path && modesOn.length > 0 && (e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit' || e.tool === 'MultiEdit')) {
+          await checkModes($, e.agentId, who, path)
         }
         // A PLAN.md with a "Budget: $N" line sets this prompt's budget.
         if (path && baseName(path).toLowerCase() === 'plan.md' && (e.tool === 'Write' || e.tool === 'Edit')) {
@@ -5825,6 +6046,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       verifyFlagged = false
       reuseNoted.clear()
       capNoted.clear()
+      modeNoted.clear()
       mainHelpers = 0
       sizeRuleNoted = false
       const prompt = clip(clean(e.text), 120)
@@ -5992,6 +6214,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         // Compacted: what was read is gone from the context, so reading it again is right.
         largeSent = false
         sizingSent = false
+        modesSent.clear()
+        modeLoaded.clear()
         cacheSeen.compacted = true
         wasteState.reads.clear()
         // The tool results and notes are summarized away; the rules block stays.
@@ -6299,6 +6523,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
             onPress={async () => { await runCommand($, `budget ${nextBudgetStep ?? 'off'}`); await redraw() }}
           />,
         ]),
+        group('Modes', MODES.map(m => switchBtn(`mode-${m.id}`, `${m.icon} ${m.title}`, modesOn.includes(m.id), () => setModes($, [m.id], !modesOn.includes(m.id))))),
         group('Views', [
           go('view-rules', '🧠 Rules', 'rules'),
           go('view-context', '🧮 Context', 'context'),
@@ -6322,6 +6547,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           info_('info-recap-today', 'Recap today', 'recap'),
           info_('info-recap-yesterday', 'Recap yesterday', 'recap yesterday'),
           info_('info-rules', 'Rules list', 'rules'),
+          info_('info-modes', 'Modes list', 'modes'),
         ]),
         group('Tools', [
           info_('rea-status', 'REA status', 'rea'),
@@ -6346,14 +6572,36 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         <Box key="rule-switches" flexDirection="row" flexWrap="wrap" gap={1}>
           {RULES.map(r => {
             const isRuleOn = !rulesOff.includes(r.id)
-            return <Button key={`rule-${r.id}`} label={`${isRuleOn ? '●' : '○'} ${r.title}`} variant={isRuleOn ? 'primary' : 'secondary'} onPress={flip([r.id], !isRuleOn)} />
+            return <Button key={`rule-${r.id}`} label={`${isRuleOn ? '☑' : '☐'} ${r.title}`} variant={isRuleOn ? 'primary' : 'secondary'} onPress={flip([r.id], !isRuleOn)} />
           })}
           <Button key="rules-all-on" label="All on" onPress={flip(RULES.map(r => r.id), true)} />
           <Button key="rules-all-off" label="All off" onPress={flip(RULES.map(r => r.id), false)} />
         </Box>
       )
+      // The modes: their own switches, off by default and independent of the rules.
+      const flipMode = (id: string, want: boolean) => async () => {
+        await setModes($, [id], want)
+        await update($, tick, n => n + 1)
+      }
+      const modeSwitches = (
+        <Box key="mode-switches" flexDirection="row" flexWrap="wrap" gap={1}>
+          {MODES.map(m => {
+            const isModeOn = modesOn.includes(m.id)
+            return <Button key={`mode-${m.id}`} label={`${isModeOn ? '☑' : '☐'} ${m.icon} ${m.title}`} variant={isModeOn ? 'primary' : 'secondary'} onPress={flipMode(m.id, !isModeOn)} />
+          })}
+        </Box>
+      )
+      const modeLines = MODES.map(m => {
+        const isModeOn = modesOn.includes(m.id)
+        return (
+          <Text>
+            <Text color={isModeOn ? 'green' : undefined} dimColor={!isModeOn}>{isModeOn ? 'ON ' : 'OFF'}</Text> {m.icon} {m.title}
+            <Text dimColor> · {m.skill}{m.files ? ` · checked: ${modeHits[m.id] ?? 0}` : ''}</Text>
+          </Text>
+        )
+      })
       const pausedLine = isSmart ? <Text> </Text> : <Text color="yellow">🧠 Rules is off (Bridge, or /muka smart): no rule is sent or checked until it is on.</Text>
-      if (isDesk) return page([pic(rulesCard(RULES, rulesOff, ruleHits, !isSmart)), pausedLine, switches])
+      if (isDesk) return page([pic(rulesCard(RULES, rulesOff, ruleHits, !isSmart)), pausedLine, switches, <Text bold>Modes</Text>, ...modeLines, modeSwitches])
       return page([
         <Text bold>Rules: the coordination rules Muka sends and checks</Text>,
         pausedLine,
@@ -6368,6 +6616,9 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           )
         }),
         switches,
+        <Text bold>Modes</Text>,
+        ...modeLines,
+        modeSwitches,
       ])
     }
 
@@ -6788,6 +7039,10 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
               variant={defaultBudget === undefined ? 'secondary' : 'primary'}
               onPress={async () => { await runCommand($, `budget ${nextBudget ?? 'off'}`); await update($, tick, n => n + 1) }}
             />
+          </Box>
+          <Text bold>Modes</Text>
+          <Box flexDirection="row" flexWrap="wrap" gap={1}>
+            {MODES.map(m => toggle(`ctl-mode-${m.id}`, `${m.icon} ${m.title}`, modesOn.includes(m.id), () => setModes($, [m.id], !modesOn.includes(m.id))))}
           </Box>
         </Box>
       )
