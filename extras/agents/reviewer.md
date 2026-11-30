@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews finished work on Sonnet. Use only when the user asks for a review, or once at the end of a large (L) task. Reads the diff, runs the tests, checks the likely edge cases, and reports each real problem with evidence. Never edits files.
+description: Reviews finished work. Use only when the user asks for a review (its default model, Sonnet, is enough), or once at the end of a large (L) task, started on Opus at high effort. Reads the diff, runs the tests, checks the likely edge cases, and reports each real problem with evidence. Never edits files.
 model: sonnet
 disallowedTools: Write, Edit, NotebookEdit, Agent
 ---

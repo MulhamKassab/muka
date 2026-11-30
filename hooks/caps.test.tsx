@@ -13,6 +13,7 @@ import {
   nextTrimMode,
   THIN_BRIEF_NOTE,
   totalCap,
+  effortNote,
   trimModeOf,
   trimThreshold,
 } from './register'
@@ -31,17 +32,23 @@ const sub = (over: Partial<SubAgent>): SubAgent => ({ id: 'a', type: 'builder', 
 // ---------------------------------------------------------------------------
 // Pure.
 
-test('capCheck: S 0, M 3, L or unsized 6 for Main; 3 running under Main, 2 under a helper; depth by level', () => {
+test('capCheck: S 0, M 3, L 6 for Main, unsized 3 (6 with the size rule off); 3 running under Main, 2 under a helper; depth by level', () => {
   const base = { list: [] as SubAgent[], parentId: undefined, size: undefined, started: 0, maxDepth: 2, helpersOn: true, submastersOn: true }
   expect(totalCap('S')).toBe(0)
   expect(totalCap('M')).toBe(3)
   expect(totalCap('L')).toBe(6)
-  expect(totalCap(undefined)).toBe(6)
+  expect(totalCap(undefined)).toBe(3)
+  expect(totalCap(undefined, false)).toBe(6)
   expect(capCheck({ ...base, size: 'S' })?.kind).toBe('total')
   expect(capCheck({ ...base, size: 'M', started: 2 })).toBeUndefined()
   expect(capCheck({ ...base, size: 'M', started: 3 })?.kind).toBe('total')
   expect(capCheck({ ...base, size: 'L', started: 5 })).toBeUndefined()
   expect(capCheck({ ...base, started: 6 })?.kind).toBe('total')
+  // No size: 3 while the size rule is on, with its own words; 6 while it is off.
+  expect(capCheck({ ...base, started: 2 })).toBeUndefined()
+  expect(capCheck({ ...base, started: 3 })?.text).toContain('the task has no size, so the limit is 3')
+  expect(capCheck({ ...base, started: 3, sizeOn: false })).toBeUndefined()
+  expect(capCheck({ ...base, started: 6, sizeOn: false })?.text).toContain('the limit for a task sized L or unsized is 6')
   // Running at once.
   const three = [sub({ id: 'a' }), sub({ id: 'b' }), sub({ id: 'c' })]
   expect(capCheck({ ...base, list: three.slice(0, 2) })).toBeUndefined()
@@ -52,6 +59,11 @@ test('capCheck: S 0, M 3, L or unsized 6 for Main; 3 running under Main, 2 under
   const kids = [sub({ id: 'p' }), sub({ id: 'k1', parentId: 'p' }), sub({ id: 'k2', parentId: 'p' })]
   expect(capCheck({ ...base, list: kids, parentId: 'p' })?.kind).toBe('running')
   expect(capCheck({ ...base, list: kids.slice(0, 2), parentId: 'p' })).toBeUndefined()
+  // A helper's own total: two started, even when both have finished; a fork is not counted.
+  const done2 = [sub({ id: 'p' }), sub({ id: 'k1', parentId: 'p', status: 'done' }), sub({ id: 'k2', parentId: 'p', status: 'done' })]
+  expect(capCheck({ ...base, list: done2, parentId: 'p' })?.text).toBe('sub-master cap: this helper has already started 2 helpers this prompt, the limit is 2')
+  expect(capCheck({ ...base, list: done2, parentId: 'p', submastersOn: false })).toBeUndefined()
+  expect(capCheck({ ...base, list: [done2[0]!, done2[1]!, sub({ id: 'f', parentId: 'p', type: 'fork', status: 'done' })], parentId: 'p' })).toBeUndefined()
   // Depth: level 3 is past 2; 3 allows it; 0 is no limit.
   const deep = [sub({ id: 'p' }), sub({ id: 'q', parentId: 'p' })]
   expect(capCheck({ ...base, list: deep, parentId: 'q' })?.kind).toBe('depth')
@@ -77,6 +89,8 @@ test('thin briefs: code-writing helpers need 200 characters and a file-like toke
   expect(isThinBrief('Explore', 'x'.repeat(100))).toBe(false)
   // Readers other than Explore and forks are not checked.
   expect(isThinBrief('reviewer', 'p')).toBe(false)
+  // web-fetch only reads a page: a URL and a question are a whole brief.
+  expect(isThinBrief('web-fetch', 'Read https://example.com and say what it sells.')).toBe(false)
   expect(isThinBrief('fork', 'p')).toBe(false)
 })
 
@@ -117,7 +131,7 @@ test('the cache-drop cause names an effort change after a model change and befor
 const engine = (on: On, store: Record<string, unknown> = {}) => {
   const files = new Map<string, string>()
   const prompts: string[] = []
-  const said = { size: '' }
+  const said = { size: '', chunks: [] as unknown[] }
   mock.store(on, store)
   mock.env(on, { USERPROFILE: 'C:\\Users\\tester' })
   mock.clock(on, { now: T0 })
@@ -137,6 +151,8 @@ const engine = (on: On, store: Record<string, unknown> = {}) => {
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.step', async function* (_, e) {
+    // The response as it streams (text, then a tool call), when a test sets it.
+    for (const chunk of said.chunks) yield chunk as never
     return { turnId: e.turnId, index: e.index, answer: said.size ? `Size: ${said.size}` : '', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
   on('turn.complete', (_, e) => ({ text: e.answer, usage: e.usage }))
@@ -461,4 +477,185 @@ test('main model: a task sized S on an Opus main chat brings one note per sessio
   await $.turn.start({ turnId: 'e', text: 'one more typo' } as never)
   await step('claude-opus-5-5', 'S')
   expect(await notes($)).toEqual([])
+})
+
+// ---------------------------------------------------------------------------
+// The size, read while the response streams: a step's tool calls run before the step ends.
+
+const TEXT = (text: string) => ({ kind: 'text', index: 0, text })
+const TOOL = { kind: 'tool', index: 1, id: 't1', name: 'Grep' }
+/** One streamed step of Main's; `during` runs when the tool call begins, before the step ends. */
+const streamed = async ($: Engine, model: string, during: () => Promise<void>): Promise<unknown[]> => {
+  const seen: unknown[] = []
+  for await (const chunk of $.turn.step({ turnId: 's', index: 0, model, messageCount: 1 } as never)) {
+    seen.push(chunk)
+    if ((chunk as { kind?: string }).kind === 'tool') await during()
+  }
+  return seen
+}
+
+test('the size said in a step counts for that step\'s own tool calls: no "not sized" note, and every chunk passes unchanged', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  await $.turn.start({ turnId: 'a', text: 'a medium thing' } as never)
+  said.size = 'M'
+  said.chunks = [TEXT('Size'), TEXT(': M (two files and their tests).'), TOOL]
+  const during: string[] = []
+  const seen = await streamed($, 'claude-opus-5-5', async () => {
+    for (let i = 0; i < 4; i++) during.push(...(await notes($)))
+  })
+  expect(during).toEqual([])
+  expect(seen).toEqual(said.chunks)
+  expect((await muka($, 'caps')).text).toContain('for a task sized M')
+})
+
+test('a size letter at the end of the text so far is not read yet ("Size: Small" is no size), and the text is whole when a tool call begins', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  // "Size: S" then "mall change": no size, so the third call brings the note.
+  await $.turn.start({ turnId: 'a', text: 'a thing' } as never)
+  said.chunks = [TEXT('Size: S'), TEXT('mall change.'), TOOL]
+  const first: string[] = []
+  await streamed($, 'claude-sonnet-5-5', async () => {
+    for (let i = 0; i < 3; i++) first.push(...(await notes($)))
+  })
+  expect(first).toHaveLength(1)
+  expect(first[0]).toContain('you have not sized this task yet')
+  // "Size: L" as the last words before the tool call: read when the call begins.
+  await $.turn.start({ turnId: 'b', text: 'a large thing' } as never)
+  said.chunks = [TEXT('Size: L'), TOOL]
+  const second: string[] = []
+  await streamed($, 'claude-sonnet-5-5', async () => {
+    for (let i = 0; i < 3; i++) second.push(...(await notes($)))
+  })
+  expect(second).toEqual([])
+  expect((await muka($, 'caps')).text).toContain('for a task sized L')
+})
+
+test('main model, streamed: S on Opus is told on that step\'s own tool result; an untold note does not cross into the next prompt', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  await $.turn.start({ turnId: 'a', text: 'fix a typo' } as never)
+  said.chunks = [TEXT('Size: S (one typo).\n'), TOOL]
+  const during: string[] = []
+  await streamed($, 'claude-opus-5-5', async () => {
+    during.push(...(await notes($)))
+  })
+  expect(during).toEqual([mainModelNote('opus')])
+  // A new session: an S answer with no tool call leaves the note untold; the next prompt (sized M) must not get it.
+  await start($)
+  said.chunks = []
+  said.size = 'S'
+  await $.turn.start({ turnId: 'b', text: 'what is this?' } as never)
+  for await (const chunk of $.turn.step({ turnId: 'b', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void chunk
+  await $.turn.start({ turnId: 'c', text: 'a medium thing' } as never)
+  said.size = 'M'
+  for await (const chunk of $.turn.step({ turnId: 'c', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void chunk
+  expect(await notes($)).toEqual([])
+  // Never told, so a later S task still brings it, once.
+  await $.turn.start({ turnId: 'd', text: 'another typo' } as never)
+  said.size = 'S'
+  for await (const chunk of $.turn.step({ turnId: 'd', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void chunk
+  expect(await notes($)).toEqual([mainModelNote('opus')])
+})
+
+test('a response cut short (its stream closed after the first chunk) breaks nothing: the size heard so far counts and the next step runs', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  await $.turn.start({ turnId: 'a', text: 'a medium thing' } as never)
+  said.chunks = [TEXT('Size: M, then more text'), TEXT(' that never arrives.'), TOOL]
+  for await (const chunk of $.turn.step({ turnId: 'a', index: 0, model: 'claude-sonnet-5-5', messageCount: 1 } as never)) {
+    void chunk
+    break
+  }
+  expect((await muka($, 'caps')).text).toContain('for a task sized M')
+  // The next step streams whole.
+  said.chunks = [TEXT('Carrying on.'), TOOL]
+  expect(await streamed($, 'claude-sonnet-5-5', async () => undefined)).toEqual(said.chunks)
+  expect(await notes($)).toEqual([])
+})
+
+// ---------------------------------------------------------------------------
+// A task with no size, a sub-master's own total, and the effort check.
+
+test('a task with no size: three helpers while the size rule is on, one note asking for the size, and never a refusal', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  await $.turn.start({ turnId: 'a', text: 'no size said' } as never)
+  for (let i = 0; i < 3; i++) await stop($, (await spawn($, 'builder')).agentId!)
+  expect(await notes($)).toEqual([])
+  // The fourth starts, with the note.
+  const fourth = await spawn($, 'builder')
+  expect(fourth.agentId).toBe('agent-4')
+  await stop($, 'agent-4')
+  const told = await notes($)
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain('helper cap for this prompt: 3 started and the task has no size, so the limit is 3 (an L task may start 6)')
+  expect(told[0]).toContain('say the size in one line (Size: M or L) before starting another')
+  expect((await muka($, 'caps')).text).toContain('a task with no size yet')
+  // Hard caps never refuse a task that has no size.
+  await muka($, 'caps hard on')
+  const fifth = await spawn($, 'builder')
+  expect(fifth.deny).toBeUndefined()
+  await stop($, fifth.agentId!)
+  // The size said: L allows six, and the seventh is refused.
+  await sized($, said, 'L')
+  const sixth = await spawn($, 'builder')
+  expect(sixth.deny).toBeUndefined()
+  await stop($, sixth.agentId!)
+  expect((await spawn($, 'builder')).deny).toContain('6 started, the limit for a task sized L is 6')
+})
+
+test("a sub-master's own total: two helpers per prompt, finished ones counted; hard refuses the third", async ($, on) => {
+  engine(on)
+  await start($)
+  await muka($, 'rule size off')
+  await $.turn.start({ turnId: 'a', text: 'go' } as never)
+  await spawn($, 'builder')
+  for (let i = 0; i < 2; i++) await stop($, (await spawn($, 'builder', { parentAgentId: 'agent-1' })).agentId!)
+  await muka($, 'caps hard on')
+  expect((await spawn($, 'builder', { parentAgentId: 'agent-1' })).deny).toBe(
+    'Muka: sub-master cap: this helper has already started 2 helpers this prompt, the limit is 2. Do the rest of the piece yourself, or reuse one with SendMessage.',
+  )
+  expect((await muka($, 'caps')).text).toContain("A helper's own helpers: 2 per prompt")
+  // The sub-masters rule off: its cap is not checked.
+  await muka($, 'rule submasters off')
+  expect((await spawn($, 'builder', { parentAgentId: 'agent-1' })).deny).toBeUndefined()
+})
+
+test('a helper started with a model but no effort brings one note per prompt; with both named, a fork, or the models rule off, none', async ($, on) => {
+  engine(on)
+  await start($)
+  await muka($, 'rule size off')
+  await $.turn.start({ turnId: 'a', text: 'go' } as never)
+  const agentCall = async (over: Record<string, unknown>): Promise<string[]> => [
+    ...ctxOf(await $.tool.call({ tool: 'Agent', subagent_type: 'builder', description: 'd', prompt: BRIEF, ...over } as never)),
+    ...(await notes($)),
+  ]
+  expect(await agentCall({ model: 'sonnet', effort: 'medium' })).toEqual([])
+  expect(await agentCall({ subagent_type: 'fork', model: 'sonnet' })).toEqual([])
+  expect(await agentCall({ model: 'sonnet' })).toEqual([effortNote('builder')])
+  // Once per prompt.
+  expect(await agentCall({ model: 'sonnet' })).toEqual([])
+  expect((await muka($, 'rules')).text).toMatch(/models: Models · checked: [1-9]/)
+  // A new prompt: told again; with the models rule off, not at all.
+  await $.turn.start({ turnId: 'b', text: 'again' } as never)
+  expect(await agentCall({ model: 'opus' })).toEqual([effortNote('builder')])
+  await muka($, 'rule models off')
+  await $.turn.start({ turnId: 'c', text: 'once more' } as never)
+  expect(await agentCall({ model: 'opus' })).toEqual([])
+})
+
+test('web-fetch only reads: its brief goes as written (no sub-master rules) and brings no thin-brief note', async ($, on) => {
+  const { prompts } = engine(on)
+  await start($)
+  await muka($, 'rule size off')
+  await $.turn.start({ turnId: 'a', text: 'go' } as never)
+  const ask = 'Read https://example.com and say what it sells.'
+  await spawn($, 'web-fetch', { prompt: ask, model: 'haiku' })
+  expect(prompts.at(-1)).toBe(ask)
+  expect(await notes($)).toEqual([])
+  // A builder still gets the short rules.
+  await spawn($, 'builder')
+  expect(prompts.at(-1)).toContain("Muka (the user's coordination rules)")
 })

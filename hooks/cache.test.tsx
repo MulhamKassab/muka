@@ -142,19 +142,19 @@ test('the tuned rule texts: the helper table with its exact counts, the brief un
   const helpers = text('helpers')
   expect(helpers.startsWith('## Helpers: which, when, how many')).toBe(true)
   expect(RULES.find(r => r.id === 'helpers')!.title).toBe('Helpers: which, when, how many')
-  // The core keeps the hard numbers and points at the skill; the full table lives in the muka-helpers skill.
+  // The core keeps the hard numbers and points at the skill; the full table lives in the muka:helpers skill.
   for (const line of [
     'Helpers cost about 4x the tokens of doing the work yourself',
     'S 0 helpers, M at most 3, L at most 6, in waves of at most 3',
     'Always name `model` and `effort` on every Agent call',
-        'Load the muka-helpers skill before starting a helper.',
+        'Load the muka:helpers skill before starting a helper.',
   ]) expect(helpers).toContain(line)
   expect(text('models')).toContain('You MUST name `model` and `effort` on every Agent call')
-  expect(text('models')).toContain('Step up a level only after a real shortfall')
-  expect(text('models')).toContain('Load the muka-helpers skill first.')
+  expect(text('models')).toContain('On a real shortfall: effort up, then model.')
+  expect(text('models')).toContain('Load the muka:helpers skill first.')
   expect(text('submasters')).toContain('only for an L piece whose parts have their own files: at most 2, and at most two levels below the master unless the user lifts the limit; else it does the piece itself')
   expect(text('submasters')).toContain('150 words')
-  expect(text('submasters')).toContain('Load the muka-helpers skill first.')
+  expect(text('submasters')).toContain('Load the muka:helpers skill first.')
   expect(text('large')).toContain('at most 3 per wave and 6 in all')
   expect(text('large')).toContain('`reviewer` (opus, high) once')
   expect(text('verify')).toContain('the `verify` skill')
@@ -165,7 +165,7 @@ test('the tuned rule texts: the helper table with its exact counts, the brief un
   expect(brief).toContain('SendMessage')
   expect(brief).toContain('at most 2, and at most two levels below the master')
   expect(brief).toContain('Explore haiku/low; builder sonnet/medium; opus/high only for a bug that survived two fixes')
-  expect(brief).toContain('Step up one level only after a real shortfall')
+  expect(brief).toContain('After a real shortfall, raise the effort first, then the model.')
 })
 
 test('the notes quote their rules', () => {

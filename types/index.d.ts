@@ -9,6 +9,11 @@ export type Usage = {
   cacheRead: number
   /** Input written to the prompt cache. */
   cacheWrite: number
+  /**
+   * The part of the tokens above that came in requests billed on a model's
+   * long-prompt rate card (Haiku: a prompt over 100K tokens). Absent when none.
+   */
+  long?: Omit<Usage, 'long'>
 }
 
 /** One tool call an agent made: the tool and a short label for what it did. */
