@@ -84,18 +84,18 @@ export const RULES: Rule[] = [
     text: [
       '## Helpers: which, when, how many',
       '',
-      'Helpers cost about 4x the tokens of doing the work yourself: S 0 helpers, M at most 3, L at most 6, in waves of at most 3. Always name `model` and `effort` on every Agent call. Load the muka-helpers skill before starting a helper. Follow Muka notes without replying.',
+      'Helpers cost about 4x the tokens of doing the work yourself: S 0 helpers, M at most 3, L at most 6, in waves of at most 3. Always name `model` and `effort` on every Agent call. Load the muka:helpers skill before starting a helper. Follow Muka notes without replying.',
     ].join('\n'),
   },
   {
     id: 'models',
     title: 'Models',
     when: 'always',
-    check: 'A helper started without a model is marked DEFAULT in the agents console, and its starter is told to name one; an Explore started on Opus or Fable brings a note that reading runs on Haiku; a task sized S on an Opus or Fable main chat brings one note per session to point the user at a Sonnet chat.',
+    check: 'A helper started without a model is marked DEFAULT in the agents console, and its starter is told to name one; one started with a model but no effort brings one note per prompt; an Explore started on Opus or Fable brings a note that reading runs on Haiku; a task sized S on an Opus or Fable main chat brings one note per session to point the user at a Sonnet chat.',
     text: [
       '## Models',
       '',
-      "You MUST name `model` and `effort` on every Agent call (the user's explicit instruction; the agent default is a fallback): `haiku`/`low` reading, `sonnet`/`medium` building, `opus`/`high` only for an L review or a bug that survived two fixes. Step up a level only after a real shortfall. Main chat: S work on Opus or Fable? Say in one line a Sonnet chat would do. Load the muka-helpers skill first.",
+      "You MUST name `model` and `effort` on every Agent call (the user's explicit instruction; the agent default is a fallback): `haiku`/`low` reading, `sonnet`/`medium` building, `opus`/`high` only for an L review or a bug that survived two fixes. Step up a level only after a real shortfall. Main chat: S work on Opus or Fable? Say in one line a Sonnet chat would do. Load the muka:helpers skill first.",
     ].join('\n'),
   },
   {
@@ -105,7 +105,7 @@ export const RULES: Rule[] = [
     text: [
       '## Sub-masters',
       '',
-      'A helper starts its own helpers only for an L piece whose parts have their own files: at most 2, and at most two levels below the master unless the user lifts the limit; else it does the piece itself. Helpers never ask the user and report in at most 150 words. Load the muka-helpers skill first.',
+      'A helper starts its own helpers only for an L piece whose parts have their own files: at most 2, and at most two levels below the master unless the user lifts the limit; else it does the piece itself. Helpers never ask the user and report in at most 150 words. Load the muka:helpers skill first.',
     ].join('\n'),
   },
   {
@@ -4497,6 +4497,10 @@ export const UNVERIFIED_NOTE =
 export const defaultModelNote = (type: string, model: string): string =>
   `Muka: you started ${type} without naming a model, so it runs on its default (${model}). Name a model and effort on every helper call.`
 
+/** The models rule's note to whoever started a helper with a model but no effort. */
+export const effortNote = (type: string): string =>
+  `Muka: you started ${type} with a model but no effort. Name both on every helper call: low for reading, medium for building, high for an L review or a bug that survived two fixes.`
+
 /** Whether a prompt looks like a large task: long, a list of parts, or the words of a big change. */
 export const looksLarge = (text: string): boolean => {
   const t = text.trim()
@@ -4569,8 +4573,10 @@ const capNoted = new Set<string>()
 export type CapKind = 'total' | 'running' | 'depth'
 export type CapHit = { kind: CapKind; rule: 'helpers' | 'submasters'; text: string; advice: string }
 
-/** How many helpers Main may start in a prompt of this size: S 0, M 3, L or unsized 6. */
-export const totalCap = (size: 'S' | 'M' | 'L' | undefined): number => (size === 'S' ? 0 : size === 'M' ? 3 : 6)
+/** How many helpers Main may start in a prompt of this size: S 0, M 3, L 6. A task with no size gets 3 while the size rule is on (saying the size lifts it), 6 while that rule is off. */
+export const totalCap = (size: 'S' | 'M' | 'L' | undefined, sizeOn = true): number => (size === 'S' ? 0 : size === 'M' ? 3 : size === 'L' ? 6 : sizeOn ? 3 : 6)
+/** How many helpers a helper (a sub-master) may start in a prompt. */
+export const CAP_TOTAL_HELPER = 2
 
 /**
  * The first cap a helper start would break, or undefined. `started` is how many
@@ -4585,6 +4591,8 @@ export const capCheck = (a: {
   maxDepth: number
   helpersOn: boolean
   submastersOn: boolean
+  /** Whether the size rule is on (true when left out): off, a task with no size keeps the L allowance. */
+  sizeOn?: boolean
 }): CapHit | undefined => {
   const level = levelOf(a.list, a.parentId)
   if (a.submastersOn && a.maxDepth > 0 && level > a.maxDepth) {
@@ -4597,8 +4605,18 @@ export const capCheck = (a: {
   }
   if (!a.helpersOn) return undefined
   if (a.parentId === undefined) {
-    const limit = totalCap(a.size)
+    const sizeOn = a.sizeOn !== false
+    const limit = totalCap(a.size, sizeOn)
     if (a.started >= limit) {
+      // No size said while the size rule is on: the M allowance, and saying the size lifts it.
+      if (a.size === undefined && sizeOn) {
+        return {
+          kind: 'total',
+          rule: 'helpers',
+          text: `helper cap for this prompt: ${a.started} started and the task has no size, so the limit is ${limit} (an L task may start 6)`,
+          advice: 'Say the size in one line (Size: M or L) before starting another',
+        }
+      }
       return {
         kind: 'total',
         rule: 'helpers',
@@ -4617,6 +4635,18 @@ export const capCheck = (a: {
       advice: 'Wait for one to finish, or reuse one with SendMessage',
     }
   }
+  // A helper's own helpers, finished ones too: the sub-masters rule's "at most 2".
+  if (a.parentId !== undefined && a.submastersOn) {
+    const started = a.list.filter(x => x.parentId === a.parentId && x.type !== 'fork').length
+    if (started >= CAP_TOTAL_HELPER) {
+      return {
+        kind: 'total',
+        rule: 'submasters',
+        text: `sub-master cap: this helper has already started ${started} helpers this prompt, the limit is ${CAP_TOTAL_HELPER}`,
+        advice: 'Do the rest of the piece yourself, or reuse one with SendMessage',
+      }
+    }
+  }
   return undefined
 }
 
@@ -4632,8 +4662,9 @@ export const capsText = (list: SubAgent[]): string => {
   const size = promptStats.size
   return [
     `Muka caps: ${capsHard ? 'hard (a helper over a cap is refused)' : 'soft (a helper over a cap starts, with one note per kind per prompt)'}.`,
-    `- Helpers per prompt: ${totalCap(size)} for a task sized ${size ?? 'L or unsized'} (S 0, M 3, L 6); started this prompt: ${mainHelpers}`,
+    `- Helpers per prompt: ${totalCap(size, ruleOn('size'))} for ${size ? `a task sized ${size}` : 'a task with no size yet'} (S 0, M 3, L 6; no size: 3, or 6 with the size rule off); started this prompt: ${mainHelpers}`,
     `- Running at once: ${CAP_RUNNING_MAIN} under Main (${running(undefined)} now), ${CAP_RUNNING_HELPER} under a helper`,
+    `- A helper's own helpers: ${CAP_TOTAL_HELPER} per prompt`,
     `- Depth: ${maxDepth === 0 ? 'no limit' : `${maxDepth} level${maxDepth === 1 ? '' : 's'} below the master`}`,
     `- Checks fired this session: helpers ${ruleHits.helpers ?? 0}, sub-masters ${ruleHits.submasters ?? 0}`,
     'Change: /muka caps hard on|off, /muka depth <n|off>. The rules "Helpers" and "Sub-masters" switch their caps (/muka rule <id> off).',
@@ -5050,7 +5081,7 @@ const reaStatus = async ($: EngineInterface): Promise<string> => {
 
 const SETUP_LAST = 'muka-setup-last.json'
 /** The skills /muka setup installs, each from extras/skills/<name>/SKILL.md to ~/.claude/skills/<name>/SKILL.md. */
-const SETUP_SKILLS = ['verify', 'muka-helpers']
+const SETUP_SKILLS = ['verify']
 
 /**
  * Muka's settings over yours: \`env\` merged key by key, every other key Muka
@@ -5130,7 +5161,7 @@ const runSetup = async ($: EngineInterface): Promise<{ text: string }> => {
   for (const f of (await $.fs.list(agentsDir)).filter(x => x.kind === 'file' && x.name.endsWith('.md'))) {
     await copy(`${agentsDir}/${f.name}`, `${claude}/agents/${f.name}`, `agent: ${f.name.replace(/\.md$/, '')}`)
   }
-  // The skills Muka ships (verify: prove a change ran before calling it done; muka-helpers: the full helper rules).
+  // The skill setup installs (verify: prove a change ran before calling it done). The helper rules ship in the plugin's own skills folder, as muka:helpers.
   for (const name of SETUP_SKILLS) {
     await copy(`${root}/extras/skills/${name}/SKILL.md`, `${claude}/skills/${name}/SKILL.md`, `skill: ${name}`)
   }
@@ -5643,10 +5674,13 @@ ${largeText(rulesOff)}`)
           maxDepth,
           helpersOn: ruleOn('helpers'),
           submastersOn: ruleOn('submasters'),
+          sizeOn: ruleOn('size'),
         })
         if (hit) {
           const starter = e.parentAgentId === undefined ? 'Main' : agentLabel(list, e.parentAgentId)
-          if (capsHard) {
+          // A task with no size is never refused: Main is told to say the size (a size said and lost must not block an L task).
+          const unsized = hit.kind === 'total' && e.parentAgentId === undefined && promptStats.size === undefined && ruleOn('size')
+          if (capsHard && !unsized) {
             await ruleHit($, hit.rule, starter, `refused a ${clean(e.subagentType) || 'helper'}: ${hit.text}`)
             return { deny: capDeny(hit) }
           }
@@ -5713,7 +5747,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
             const first = !capNoted.has(key)
             capNoted.add(key)
             // On a task sized S or M the size rule's own note says the same thing.
-            const sizeSays = softCap.kind === 'total' && ruleOn('size') && !sizeRuleNoted && (promptStats.size === 'S' || promptStats.size === 'M')
+            const sizeSays = softCap.kind === 'total' && e.parentAgentId === undefined && ruleOn('size') && !sizeRuleNoted && (promptStats.size === 'S' || promptStats.size === 'M')
             if (first && !sizeSays) await tellStarter($, e.parentAgentId, starter, capSoftNote(softCap))
             await ruleHit($, softCap.rule, starter, first ? `${agent.type} started over a cap: ${softCap.text}` : undefined)
           }
@@ -5792,6 +5826,22 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     try {
       const used = ran.deny === undefined && !isGuardQuestion && !isOwnPush ? useOf(e.tool, args) : undefined
       if (used) await recordUse($, used)
+    } catch {
+      // Best effort.
+    }
+    // The models rule: a helper started with a model but no effort (the Agent call's own input says so).
+    try {
+      if ((e.tool === 'Agent' || e.tool === 'Task') && ran.deny === undefined && ran.isError !== true && ruleOn('models')) {
+        const type = typeof args.subagent_type === 'string' ? args.subagent_type : ''
+        const hasModel = typeof args.model === 'string' && args.model.trim() !== ''
+        const hasEffort = (typeof args.effort === 'string' && args.effort.trim() !== '') || typeof args.effort === 'number'
+        const key = `${e.agentId ?? 'main'}|effort`
+        if (type !== 'fork' && hasModel && !hasEffort && !capNoted.has(key)) {
+          capNoted.add(key)
+          await tellStarter($, e.agentId, who, effortNote(clean(type) || 'a helper'))
+          await ruleHit($, 'models', who, `${clean(type) || 'a helper'} started without an effort`)
+        }
+      }
     } catch {
       // Best effort.
     }

@@ -58,7 +58,7 @@ test('the registry: nine rules, assembled into the full rules, the core and the 
   expect(MUKA_CORE.length).toBeLessThanOrEqual(OLD_CORE_LENGTH)
 })
 
-test('the core is at least 35% shorter than before the helper rules moved into the muka-helpers skill, and keeps the hard numbers', () => {
+test('the core is at least 35% shorter than before the helper rules moved into the helpers skill, and keeps the hard numbers', () => {
   // The core was 5160 characters; 35% shorter is 3354.
   expect(MUKA_CORE.length).toBeLessThanOrEqual(3354)
   for (const part of [
@@ -66,11 +66,11 @@ test('the core is at least 35% shorter than before the helper rules moved into t
     'MUST name `model` and `effort` on every Agent call',
     'at most 2, and at most two levels below the master',
     'at most 3 per wave, 6 in all',
-    'Load the muka-helpers skill before starting a helper.',
+    'Load the muka:helpers skill before starting a helper.',
     'the `verify` skill',
   ]) expect(MUKA_CORE).toContain(part)
   // Each of the three helper rules points at the skill.
-  expect(MUKA_CORE.split('Load the muka-helpers skill').length - 1).toBe(3)
+  expect(MUKA_CORE.split('Load the muka:helpers skill').length - 1).toBe(3)
 })
 
 test('the new rule texts say what the rule controller asks', () => {

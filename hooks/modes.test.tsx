@@ -254,7 +254,7 @@ test('skill.prompt: a Muka mode skill reads as an off stub while its mode is off
   expect((await call('architecture', 'muka')).text).toBe(modeOffStub(MODES[1]!))
   // Another plugin's skill of the same name, and Muka's other skills, are left alone.
   expect((await call('design', 'other')).text).toBe('THE SKILL')
-  expect((await call('muka:muka-helpers', 'muka')).text).toBe('THE SKILL')
+  expect((await call('muka:helpers', 'muka')).text).toBe('THE SKILL')
   await muka($, 'mode design on')
   expect((await call('muka:design', 'muka')).text).toBe('THE SKILL')
 })
