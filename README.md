@@ -22,7 +22,7 @@ You need Claude Code and `git`. Muka installs as a Claude Code plugin from a loc
 Paste this into Claude Code. It installs Muka the first time and updates it later:
 
 ```text
-Clone the public GitHub repo https://github.com/MulhamKassab/muka into the muka folder in my home folder (or git pull if it's already there), then install it by following its INSTALL.md.
+Clone the private GitHub repo https://github.com/MulhamKassab/muka (you need access to it) into the muka folder in my home folder (or git pull if it's already there), then install it by following its INSTALL.md.
 ```
 
 Claude follows [INSTALL.md](INSTALL.md), then tells you to type `/reload-plugins`, `/muka setup` and `/muka`.
@@ -286,4 +286,6 @@ Is it cheaper? Unproven yet. `/muka report` measures spend by model, helper and 
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Proprietary: all rights reserved. Nobody may use, copy, change or share Muka without written permission from Mulham Kassab. See [LICENSE](LICENSE).
+
+Versions published under the MIT License before 30 November 2026 stay under MIT, for those versions only.

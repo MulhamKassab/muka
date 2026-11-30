@@ -4,7 +4,7 @@ The person pasted the short prompt from the README. Do these steps in order and 
 
 `<home>` below is the person's home folder as a full path (for example `C:/Users/name` or `/Users/name`).
 
-1. **Git.** Run `git --version`. If git is missing, stop and tell the person to install it from https://git-scm.com, then ask again. The repository is public, so no GitHub sign-in is needed.
+1. **Git.** Run `git --version`. If git is missing, stop and tell the person to install it from https://git-scm.com, then ask again. The repository is private: the person needs access to it and a git that is signed in to GitHub (for example with `gh auth login`). If the clone is refused, stop and say so.
 2. **Pull the code.**
    - If `<home>/muka` exists: `git -C <home>/muka pull`.
    - Otherwise: `git clone https://github.com/MulhamKassab/muka <home>/muka`.
