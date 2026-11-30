@@ -15,9 +15,9 @@ Receiving or viewing a copy of Muka gives you no rights in it. Any permission
 must be in writing from the copyright holder and applies only as written.
 
 Earlier versions. Versions of Muka that the copyright holder published under
-the MIT License before 30 November 2026 remain available under the MIT License,
-for those versions only. Everything added or changed from that date on is
-covered by this notice.
+the MIT License, up to and including commit 07d0bf3 of 30 November 2026, remain
+available under the MIT License, for those versions only. Everything added or
+changed after that commit is covered by this notice.
 
 Third-party material. Other projects that Muka installs, links to or refers to
 keep their own licences and are not covered by this notice.

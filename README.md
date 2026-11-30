@@ -166,7 +166,7 @@ While a mode is off, nothing is sent, and if Claude loads the skill anyway it ge
 
 The skills ship inside the plugin (`skills/design`, `skills/architecture`, `skills/analysis`), so they are there whenever Muka is enabled and need no `/muka setup`. They are plain text: no hooks, no scripts, no network steps.
 
-**Where the design skill comes from.** It was written from scratch for Muka on 30 November 2026. Before writing it, the ideas in six public design skills were studied: [Taste Skill](https://github.com/Leonxlnx/taste-skill), [Emil Kowalski's design engineering skill](https://github.com/emilkowalski/skills), [Vercel's web interface guidelines](https://github.com/vercel-labs/web-interface-guidelines), [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill), [Anti UI Slop](https://github.com/uizze/uizze) and [ThinkUI](https://github.com/Dionisselami/thinkui). Ideas and plain numbers (a contrast ratio, a target size) were kept; none of their wording, hooks, scripts, data files or paid services is included. The text was compared with all six sources word by word: it shares no run of six or more words with any of them. The architecture, analysis, helpers and verify skills are Muka's own and draw on no outside skill.
+**Where the design skill comes from.** It was written from scratch for Muka on 30 November 2026. Before writing it, the ideas in six public design skills were studied: [Taste Skill](https://github.com/Leonxlnx/taste-skill), [Emil Kowalski's design engineering skill](https://github.com/emilkowalski/skills), [Vercel's web interface guidelines](https://github.com/vercel-labs/web-interface-guidelines), [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill), [Anti UI Slop](https://github.com/uizze/uizze) and [ThinkUI](https://github.com/Dionisselami/thinkui). Ideas and plain numbers (a contrast ratio, a target size) were kept; none of their wording, hooks, scripts, data files or paid services is included. The text was compared word by word with the skill files read from those six projects (about 123,000 words): it shares no run of six or more words with any of them. That is a check for copied wording, not a legal opinion. The architecture, analysis, helpers and verify skills are Muka's own and draw on no outside skill.
 
 ## Caching
 
@@ -288,4 +288,4 @@ Is it cheaper? Unproven yet. `/muka report` measures spend by model, helper and 
 
 Proprietary: all rights reserved. Nobody may use, copy, change or share Muka without written permission from Mulham Kassab. See [LICENSE](LICENSE).
 
-Versions published under the MIT License before 30 November 2026 stay under MIT, for those versions only.
+Versions published under the MIT License, up to and including commit `07d0bf3` of 30 November 2026, stay under MIT, for those versions only. Everything after that commit is proprietary.
