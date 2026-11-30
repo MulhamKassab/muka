@@ -1,10 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import {
+  addUsage,
   editDiff,
   estimateUsd,
   family,
   limitsLine,
+  longPart,
   recapText,
   resetTime,
   statusText,
@@ -55,6 +57,29 @@ test('cost estimates use each model family price', () => {
   expect(usd(1.234)).toBe('$1.23')
   expect(usd(0.004)).toBe('<$0.01')
   expect(usd(0)).toBe('$0.00')
+})
+
+test("Haiku's long-prompt rate card: a request whose prompt is over 100K tokens costs five times the table; the rest of the usage does not", () => {
+  const short = { input: 60_000, output: 1000, cacheRead: 0, cacheWrite: 0 }
+  const big = { input: 20_000, output: 2000, cacheRead: 120_000, cacheWrite: 10_000 }
+  // The prompt is the fresh input plus what the cache served and took; exactly 100K is still the short card.
+  expect(longPart(short, 'claude-haiku-5-5')).toBeUndefined()
+  expect(longPart({ input: 40_000, output: 9, cacheRead: 50_000, cacheWrite: 10_000 }, 'haiku')).toBeUndefined()
+  expect(longPart(big, 'claude-haiku-5-5')).toEqual(big)
+  // The other models have one rate card.
+  expect(longPart(big, 'claude-sonnet-5-5')).toBeUndefined()
+  expect(longPart(undefined, 'haiku')).toBeUndefined()
+  // Two 60K requests and one 150K request: the long part is kept apart as the usage adds up.
+  const total = addUsage(addUsage(short, short), { ...big, long: big })!
+  expect(total.input).toBe(140_000)
+  expect(total.long).toEqual(big)
+  expect(addUsage(total, { ...big, long: big })!.long!.cacheRead).toBe(240_000)
+  expect(addUsage(short, short)!.long).toBeUndefined()
+  // Short: 2 x (6000 + 500) = $0.013. Long: (2000 + 1000 + 1200 + 1250) x 5 = $0.02725.
+  expect(Math.round(estimateUsd(total, 'claude-haiku-5-5') * 1e5)).toBe(4025)
+  expect(Math.round(estimateUsd({ ...total, long: undefined }, 'claude-haiku-5-5') * 1e5)).toBe(1845)
+  // The same tokens on Sonnet: the long part changes nothing ($0.26 + $0.097).
+  expect(Math.round(estimateUsd(total, 'sonnet') * 1e3)).toBe(357)
 })
 
 test('limits read as one line, with reset times', () => {
@@ -190,6 +215,29 @@ test('the cost tab splits the session by agent and by model', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /Explore · haiku 5\.5\s+\$0\.10/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^sonnet .*\$3\.00/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /Not split out .*: \$0\.40/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test("the cost tab prices a helper's long Haiku request at five times, read from each request's own usage", async ($, on) => {
+  engine(on)
+  const usages: unknown[] = []
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: usages.shift() ?? null } as never
+  })
+  await start($)
+  await $.turn.start({ turnId: 't-0', text: 'read it all' } as never)
+  await $.agent.spawn({ prompt: BRIEF, description: 'Look', subagentType: 'Explore' } as never)
+  const u = (input: number) => ({ model: 'claude-haiku-5-5', input_tokens: input, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })
+  // Two requests of 60K ($0.006 each) and one of 1M (five times $0.10): $0.512, not $0.112.
+  usages.push(u(60_000), u(60_000), u(1_000_000))
+  for (let i = 0; i < 3; i++) {
+    for await (const chunk of $.turn.step({ turnId: 't-1', index: i, model: 'claude-haiku-5-5', messageCount: 1, agentId: 'agent-1' } as never)) void chunk
+  }
+  await $.turn.complete({ answer: 'x', durationMs: 5, isAborted: false, turnId: 't-1', agentId: 'agent-1', reason: 'answer', usage: u(1_120_000) } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-cost' })
+  expect(await ui.find({ type: 'Text', text: /Explore · haiku 5\.5\s+\$0\.51/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^haiku .*\$0\.51/ })).toBeDefined()
   await ui.unmount()
 })
 

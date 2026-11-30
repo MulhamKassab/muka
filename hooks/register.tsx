@@ -516,8 +516,13 @@ export const toUsage = (u: ApiUsage | undefined): Usage | undefined =>
       }
     : undefined
 
-export const addUsage = (a: Usage | undefined, b: Usage | undefined): Usage | undefined =>
-  !a ? b : !b ? a : { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite }
+export const addUsage = (a: Usage | undefined, b: Usage | undefined): Usage | undefined => {
+  if (!a) return b
+  if (!b) return a
+  // The part billed on a long-prompt rate card adds up on its own.
+  const long = addUsage(a.long, b.long)
+  return { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, ...(long ? { long } : {}) }
+}
 
 export const totalTokens = (u: Usage | undefined): number =>
   u ? u.input + u.output + u.cacheRead + u.cacheWrite : 0
@@ -1647,12 +1652,39 @@ export const family = (model: string | undefined): string | undefined => {
   return Object.keys(PRICES).find(f => m.includes(f))
 }
 
-/** What usage on a model costs at API prices, in US dollars; 0 for an unknown model. */
+/**
+ * Families whose price depends on the prompt's length: a request whose prompt
+ * is over `over` tokens bills every rate at `times` the table. Haiku 5.5:
+ * $0.10 / $0.50 up to 100K, $0.50 / $2.50 above (Claude API reference, 2026-11).
+ */
+const LONG_PROMPT: Record<string, { over: number; times: number }> = { haiku: { over: 100_000, times: 5 } }
+
+/**
+ * One request's usage when it is billed on its model's long-prompt rate card,
+ * else undefined. The prompt is all the input: fresh, served by the cache and
+ * written to it.
+ */
+export const longPart = (u: Usage | undefined, model: string | undefined): Usage | undefined => {
+  const tier = LONG_PROMPT[family(model) ?? '']
+  if (!u || !tier || u.input + u.cacheRead + u.cacheWrite <= tier.over) return undefined
+  return { input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite }
+}
+
+/** The long-prompt part of each agent's current turn, by agent id ('main' for Main), from each request's own usage. */
+const longSeen = new Map<string, Usage>()
+
+/**
+ * What usage on a model costs at API prices, in US dollars; 0 for an unknown
+ * model. The usage's long-prompt part costs `times` the table on a family that
+ * has such a rate card.
+ */
 export const estimateUsd = (u: Usage | undefined, model: string | undefined): number => {
   const f = family(model)
   if (!u || !f) return 0
   const [i, o, r, w] = PRICES[f]!
-  return (u.input * i + u.output * o + u.cacheRead * r + u.cacheWrite * w) / 1e6
+  const flat = (x: Omit<Usage, 'long'>) => (x.input * i + x.output * o + x.cacheRead * r + x.cacheWrite * w) / 1e6
+  const tier = LONG_PROMPT[f]
+  return flat(u) + (tier && u.long ? (tier.times - 1) * flat(u.long) : 0)
 }
 
 export const usd = (n: number | undefined): string =>
@@ -5552,6 +5584,7 @@ export const register: Register = on => {
     sizeRuleNoted = false
     mainModelNoted = false
     mainModelPending = undefined
+    longSeen.clear()
     // The prompt cache: a session.start that finds a turn already behind it is a reload (or a toggle) that may have changed the prompt prefix.
     const storedTtl = await $.store.get('cacheTtlMin').catch(() => undefined)
     cacheTtlMin = typeof storedTtl === 'number' && storedTtl > 0 ? storedTtl : CACHE_TTL_DEFAULT
@@ -6103,6 +6136,17 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     }
     const step = await stream.result
     void writeLive($, false).catch(() => undefined)
+    // A request billed on a long-prompt rate card (Haiku over 100K): its usage is kept apart until the turn's total arrives.
+    try {
+      const used = step.usage ?? undefined
+      const part = longPart(toUsage(used), used?.model ?? e.model)
+      if (part) {
+        const key = e.agentId ?? 'main'
+        longSeen.set(key, addUsage(longSeen.get(key), part)!)
+      }
+    } catch {
+      // Best effort: the turn is priced on one rate card.
+    }
     try {
       // The whole answer, for a response that did not stream or said its size late.
       if (e.agentId === undefined && promptStats.size === undefined && step.answer) {
@@ -6119,6 +6163,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
 
   on('turn.start', async ($, e, next) => {
     const started = await next(e)
+    // A turn that never completed leaves no long-prompt usage for this one.
+    longSeen.delete(e.agentId ?? 'main')
     // How long Main sat idle since its last request ended: the cache-drop alert's first suspect.
     if (e.agentId === undefined) {
       try {
@@ -6180,7 +6226,12 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    const usage = toUsage(e.usage)
+    // The turn's total, with the part of it that its requests billed on a long-prompt rate card.
+    const longKey = e.agentId ?? 'main'
+    const long = longSeen.get(longKey)
+    longSeen.delete(longKey)
+    const total = toUsage(e.usage)
+    const usage = total && long ? { ...total, long } : total
     if (e.agentId !== undefined) {
       const status: SubAgentStatus = e.reason === 'answer' ? 'done' : e.reason === 'aborted' ? 'stopped' : 'failed'
       const list = await read($, agents)

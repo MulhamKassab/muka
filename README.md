@@ -243,7 +243,7 @@ A row of icons opens each view: 🧭 Bridge, ☰ Menu, 📜 Activity, ⚠️ Ale
 - **📜 Activity:** a lane per agent with a dot per step (failures in red), a **Tools · this prompt** card (the ten most used tools: how many times, how many errors, who used them; red when one errored; this prompt only, the last 200 steps) and the latest steps. In the terminal the same is up to five text lines.
 - **⚠️ Alerts:** tiles for failed, denied, risky, outside the project, stuck and warnings, and the latest events.
 - **📝 Changes:** a bar per changed file (red outside the project), a **Files by helper** card (how many files each agent changed), ± to see its diff, and deletes.
-- **💲 Spend:** spend by model against the budget, and per agent (at API prices).
+- **💲 Spend:** spend by model against the budget, and per agent (at API prices; a Haiku request whose prompt is over 100K tokens is priced at five times the table, as the API bills it).
 - **💡 Reflect:** the last turn as tiles, and an AI review on demand.
 
 The pictures move: the radar sweeps, the LIVE dot and the prompt cursor blink, working helpers pulse and ping, links to them flow, Main breathes while it works, sparks travel to working helpers, and the current plan step pulses. The motion carries on smoothly when the numbers update. The ✨ Motion toggle on the Bridge (or `/muka motion off`) stops them, and a system "reduce motion" setting always keeps them still.
