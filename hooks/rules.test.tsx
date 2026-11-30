@@ -379,6 +379,8 @@ test('the main-model check: only a task sized S on Opus or Fable, and only once'
   expect(mainModelDue('M', 'claude-opus-5-5', false)).toBeUndefined()
   expect(mainModelDue('S', undefined, false)).toBeUndefined()
   expect(mainModelDue('S', 'claude-opus-5-5', true)).toBeUndefined()
-  expect(mainModelNote('opus')).toMatch(/runs on Opus.*about half as much in a Sonnet chat \(\/model sonnet\)/)
+  expect(mainModelNote('opus')).toMatch(/runs on Opus.*about half as much in a new Sonnet chat/)
+  // It must not send the user to a mid-chat model switch, which re-writes the whole cache.
+  expect(mainModelNote('opus')).toContain('not /model sonnet here: a model switch re-writes this chat\'s whole cache')
   expect(mainModelNote('fable')).toMatch(/runs on Fable.*about a quarter/)
 })

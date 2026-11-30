@@ -9,6 +9,8 @@ export type Usage = {
   cacheRead: number
   /** Input written to the prompt cache. */
   cacheWrite: number
+  /** The part of `cacheWrite` kept for one hour, which costs twice the input price. Absent when none. */
+  cacheWrite1h?: number
   /**
    * The part of the tokens above that came in requests billed on a model's
    * long-prompt rate card (Haiku: a prompt over 100K tokens). Absent when none.

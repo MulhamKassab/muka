@@ -502,26 +502,41 @@ type ApiUsage = {
   output_tokens?: number
   cache_read_input_tokens?: number
   cache_creation_input_tokens?: number
+  /** The part of the cache writes kept for one hour: the engine reports it flat, the API nested. */
+  ephemeral_1h_input_tokens?: number
+  cache_creation?: { ephemeral_1h_input_tokens?: number }
 }
 
 const num = (v: number | undefined) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
 
-export const toUsage = (u: ApiUsage | undefined): Usage | undefined =>
-  u
-    ? {
-        input: num(u.input_tokens),
-        output: num(u.output_tokens),
-        cacheRead: num(u.cache_read_input_tokens),
-        cacheWrite: num(u.cache_creation_input_tokens),
-      }
-    : undefined
+export const toUsage = (u: ApiUsage | undefined): Usage | undefined => {
+  if (!u) return undefined
+  const cacheWrite = num(u.cache_creation_input_tokens)
+  // The one-hour part: kept only when there is one, and never past the whole.
+  const hour = Math.min(cacheWrite, num(u.ephemeral_1h_input_tokens) || num(u.cache_creation?.ephemeral_1h_input_tokens))
+  return {
+    input: num(u.input_tokens),
+    output: num(u.output_tokens),
+    cacheRead: num(u.cache_read_input_tokens),
+    cacheWrite,
+    ...(hour > 0 ? { cacheWrite1h: hour } : {}),
+  }
+}
 
 export const addUsage = (a: Usage | undefined, b: Usage | undefined): Usage | undefined => {
   if (!a) return b
   if (!b) return a
   // The part billed on a long-prompt rate card adds up on its own.
   const long = addUsage(a.long, b.long)
-  return { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, ...(long ? { long } : {}) }
+  const hour = (a.cacheWrite1h ?? 0) + (b.cacheWrite1h ?? 0)
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+    ...(hour > 0 ? { cacheWrite1h: hour } : {}),
+    ...(long ? { long } : {}),
+  }
 }
 
 export const totalTokens = (u: Usage | undefined): number =>
@@ -1639,6 +1654,9 @@ export const hidePaths = (text: string): string =>
 // Cost: API prices per million tokens [input, output, cache read, cache write
 // (5-minute, 1.25x input)], from the Claude API reference (2026-11).
 
+/** A cache write kept for one hour costs this many times the input price (Claude API reference, 2026-11). */
+const HOUR_WRITE = 2
+
 const PRICES: Record<string, [number, number, number, number]> = {
   fable: [8, 40, 0.2, 10],
   opus: [4, 20, 0.2, 5],
@@ -1667,7 +1685,7 @@ const LONG_PROMPT: Record<string, { over: number; times: number }> = { haiku: { 
 export const longPart = (u: Usage | undefined, model: string | undefined): Usage | undefined => {
   const tier = LONG_PROMPT[family(model) ?? '']
   if (!u || !tier || u.input + u.cacheRead + u.cacheWrite <= tier.over) return undefined
-  return { input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite }
+  return { input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, ...(u.cacheWrite1h ? { cacheWrite1h: u.cacheWrite1h } : {}) }
 }
 
 /** The long-prompt part of each agent's current turn, by agent id ('main' for Main), from each request's own usage. */
@@ -1682,7 +1700,8 @@ export const estimateUsd = (u: Usage | undefined, model: string | undefined): nu
   const f = family(model)
   if (!u || !f) return 0
   const [i, o, r, w] = PRICES[f]!
-  const flat = (x: Omit<Usage, 'long'>) => (x.input * i + x.output * o + x.cacheRead * r + x.cacheWrite * w) / 1e6
+  // A cache write kept for one hour costs HOUR_WRITE times the input price; the table has the five-minute price.
+  const flat = (x: Omit<Usage, 'long'>) => (x.input * i + x.output * o + x.cacheRead * r + x.cacheWrite * w + (x.cacheWrite1h ?? 0) * (HOUR_WRITE * i - w)) / 1e6
   const tier = LONG_PROMPT[f]
   return flat(u) + (tier && u.long ? (tier.times - 1) * flat(u.long) : 0)
 }
@@ -1907,7 +1926,7 @@ export const efficiencyReport = (entries: LogEntry[], days: number): string => {
   // Suggestions, each from a number above.
   const tips: string[] = []
   const pricey = (byModel.opus ?? 0) + (byModel.fable ?? 0)
-  if (modelTotal > 0 && pricey / modelTotal >= 0.5) tips.push(`${shareOf(pricey, modelTotal)} of the spend is on Opus or Fable. For routine work, a Sonnet main agent (\`/model sonnet\`) costs far less.`)
+  if (modelTotal > 0 && pricey / modelTotal >= 0.5) tips.push(`${shareOf(pricey, modelTotal)} of the spend is on Opus or Fable. For routine work, start new chats on Sonnet: it costs far less (switching a long chat with \`/model\` re-writes its whole cache first).`)
   const explore = byHelper.Explore ?? 0
   const helperSpend = helpers.filter(([h]) => h !== 'Main').reduce((n, [, v]) => n + v, 0)
   if (helperSpend > 0 && explore / helperSpend >= 0.4 && (helperCount.Explore ?? 0) >= 5) tips.push(`Explore helpers take ${shareOf(explore, helperSpend)} of the helper spend. Ask them for locations and facts, not whole files, and send fewer at once.`)
@@ -4206,10 +4225,11 @@ export const wasteCheck = (
     }
     st.reads.set(key, c.at)
   }
-  if (c.text.length > WASTE_BIG && c.tool !== 'Agent' && c.tool !== 'Task') {
+  // Not a helper's report, and not a skill's text (it cannot be cut).
+  if (c.text.length > WASTE_BIG && c.tool !== 'Agent' && c.tool !== 'Task' && c.tool !== 'Skill') {
     hits.push({
       kind: 'big',
-      nudge: `Muka: that ${c.tool} result was about ${kTokens(tokens)} tokens. Next time search (Grep), read a line range (offset/limit), or trim the output (head, tail, a filter) instead of taking it whole.`,
+      nudge: `Muka: that ${c.tool} result was about ${kTokens(tokens)} tokens. ${bigAdvice(c.tool)}`,
       notice: `${c.tool} returned ~${kTokens(tokens)} tokens: ${clip(what, 60)}`,
       tokens,
     })
@@ -4344,6 +4364,16 @@ export type CtxFamily = 'read' | 'shell' | 'search' | 'mcp' | 'agents' | 'other'
 export type CtxSeen = { rules: number; notes: number; tools: Record<CtxFamily, number> }
 export const newCtxSeen = (): CtxSeen => ({ rules: 0, notes: 0, tools: { read: 0, shell: 0, search: 0, mcp: 0, agents: 0, other: 0 } })
 const ctxSeen = newCtxSeen()
+
+/**
+ * The big-result advice that fits the tool: a file or a command's output can
+ * be searched or cut; a connector, a page or a web result can only be asked
+ * for less, or read by a helper.
+ */
+export const bigAdvice = (tool: string): string =>
+  tool.startsWith('mcp__') || tool === 'WebFetch' || tool === 'WebSearch'
+    ? 'Next time ask for less (a narrower request, or a filter or limit where the tool has one), or send the reading to a helper so only its conclusion comes back.'
+    : 'Next time search (Grep), read a line range (offset/limit), or trim the output (head, tail, a filter) instead of taking it whole.'
 
 /** The kind a tool's result counts under. */
 export const ctxFamily = (tool: string): CtxFamily =>
@@ -4582,7 +4612,7 @@ export const exploreModelNote = (model: string): string =>
  * Fable. Sonnet costs half of Opus and a quarter of Fable at API prices.
  */
 export const mainModelNote = (f: 'opus' | 'fable'): string =>
-  `Muka: you sized this task S and this chat runs on ${f === 'fable' ? 'Fable' : 'Opus'}. Do it here, and tell the user in one line that routine S work costs about ${f === 'fable' ? 'a quarter' : 'half'} as much in a Sonnet chat (/model sonnet).`
+  `Muka: you sized this task S and this chat runs on ${f === 'fable' ? 'Fable' : 'Opus'}. Do it here, and tell the user in one line that routine S work costs about ${f === 'fable' ? 'a quarter' : 'half'} as much in a new Sonnet chat (not /model sonnet here: a model switch re-writes this chat's whole cache).`
 
 /** Whether a task sized S on an Opus or Fable main chat needs the main-model note: only once per session. */
 export const mainModelDue = (size: string | undefined, model: string | undefined, noted: boolean): 'opus' | 'fable' | undefined => {
@@ -4986,7 +5016,10 @@ const setMotion = async ($: EngineInterface, want: boolean): Promise<void> => {
 }
 
 /** A bare /muka, or /muka status: what is on, and how to change it. */
-const mukaStatus = async (_$: EngineInterface): Promise<{ text: string }> => ({
+const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
+  // Setup's installed files, checked now: a stale one gets its own line.
+  const stale = await checkSetup($).catch(() => [] as string[])
+  return {
   text: [
     'Muka',
     `- Panel: ${isOn ? 'on' : 'off'} (/muka on, /muka off)`,
@@ -5010,8 +5043,10 @@ const mukaStatus = async (_$: EngineInterface): Promise<{ text: string }> => ({
     `- Budget: ${defaultBudget ? `${usd(defaultBudget)} per prompt` : 'none'} (/muka budget 5, /muka budget off)`,
     '- Both panel and rules at once: /muka all on, /muka all off',
     '- Setup: /muka setup installs the helper agents, the verify skill, the status line and the settings; /muka setup undo puts back what it replaced',
+    ...(stale.length > 0 ? [`- ${setupStaleLine(stale)}`] : []),
   ].join('\n'),
-})
+  }
+}
 
 /** A screen that joined the session (a phone over Remote Control, the desktop app). */
 export type Attach = { surface: string; clientId: string; at: number; columns?: number }
@@ -5159,6 +5194,41 @@ export const mergeMukaSettings = (cur: Record<string, unknown>, add: Record<stri
   return out
 }
 
+/** The files /muka setup copies as they are (the settings are merged, not copied): the helper agents, the verify skill, the status line script. */
+const setupCopies = async ($: EngineInterface, root: string, claude: string): Promise<{ from: string; to: string; label: string }[]> => {
+  const agentsDir = `${root}/extras/agents`
+  return [
+    ...(await $.fs.list(agentsDir))
+      .filter(x => x.kind === 'file' && x.name.endsWith('.md'))
+      .map(f => ({ from: `${agentsDir}/${f.name}`, to: `${claude}/agents/${f.name}`, label: `agent: ${f.name.replace(/\.md$/, '')}` })),
+    // The skill setup installs (verify: prove a change ran before calling it done). The helper rules ship in the plugin's own skills folder, as muka:helpers.
+    ...SETUP_SKILLS.map(name => ({ from: `${root}/extras/skills/${name}/SKILL.md`, to: `${claude}/skills/${name}/SKILL.md`, label: `skill: ${name}` })),
+    { from: `${root}/extras/statusline.js`, to: `${claude}/statusline.js`, label: 'status line script' },
+  ]
+}
+
+/**
+ * Setup's files that are installed but are no longer what this Muka ships, by
+ * their setup labels; once any is installed, one that is missing counts too.
+ * Empty when setup never ran. A file the user edited by hand reads as stale.
+ */
+const checkSetup = async ($: EngineInterface): Promise<string[]> => {
+  const home = await homeDir($)
+  if (!home) return []
+  const stale: string[] = []
+  let installed = false
+  for (const c of await setupCopies($, $.plugin.root.replace(/\\/g, '/'), `${home}/.claude`)) {
+    const had = (await $.fs.exists(c.to)) ? String(await $.fs.read(c.to)) : undefined
+    if (had !== undefined) installed = true
+    if (had !== String(await $.fs.read(c.from))) stale.push(c.label)
+  }
+  return installed ? stale : []
+}
+
+/** The /muka status line for a stale setup. */
+export const setupStaleLine = (labels: string[]): string =>
+  `Setup is out of date: ${labels.join(', ')}. Run /muka setup to update (a file you edited yourself shows here too).`
+
 /** /muka setup: the helper agents, the status line script and the settings, with what they replace backed up. */
 const runSetup = async ($: EngineInterface): Promise<{ text: string }> => {
   const home = await homeDir($)
@@ -5203,15 +5273,7 @@ const runSetup = async ($: EngineInterface): Promise<{ text: string }> => {
     const had = (await $.fs.exists(to)) ? String(await $.fs.read(to)) : undefined
     await write(to, text, had, label)
   }
-  const agentsDir = `${root}/extras/agents`
-  for (const f of (await $.fs.list(agentsDir)).filter(x => x.kind === 'file' && x.name.endsWith('.md'))) {
-    await copy(`${agentsDir}/${f.name}`, `${claude}/agents/${f.name}`, `agent: ${f.name.replace(/\.md$/, '')}`)
-  }
-  // The skill setup installs (verify: prove a change ran before calling it done). The helper rules ship in the plugin's own skills folder, as muka:helpers.
-  for (const name of SETUP_SKILLS) {
-    await copy(`${root}/extras/skills/${name}/SKILL.md`, `${claude}/skills/${name}/SKILL.md`, `skill: ${name}`)
-  }
-  await copy(`${root}/extras/statusline.js`, `${claude}/statusline.js`, 'status line script')
+  for (const c of await setupCopies($, root, claude)) await copy(c.from, c.to, c.label)
   const merged = mergeMukaSettings(cur, add)
   const mergedText = `${JSON.stringify(merged, null, 2)}\n`
   if (curText !== undefined && JSON.stringify(cur) === JSON.stringify(merged)) done.push('settings (already up to date)')
@@ -5593,6 +5655,16 @@ export const register: Register = on => {
     effortSeen.last = undefined
     cacheSeen.changed = (await read($, main)).cacheEndAt !== undefined
     Object.assign(wasteState, newWasteState())
+    // Setup's installed files that are no longer what this Muka ships: one line in Alerts, for you (never a note to the model).
+    try {
+      const stale = await checkSetup($)
+      if (stale.length > 0) {
+        const text = clip(clean(`setup is out of date: ${stale.join(', ')} (/muka setup updates them)`), 240)
+        if (!(await read($, notices)).some(n => n.text === text)) await addNotice($, 'waste', 'Muka', text)
+      }
+    } catch {
+      // Best effort: /muka status still says it.
+    }
     const storedBudget = await $.store.get('budget').catch(() => undefined)
     defaultBudget = storedBudget === null ? undefined : typeof storedBudget === 'number' && storedBudget > 0 ? storedBudget : undefined
     sessionId = (await $.session.id().catch(() => undefined)) ?? `session-${Date.now()}`

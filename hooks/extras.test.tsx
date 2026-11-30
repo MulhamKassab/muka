@@ -7,6 +7,7 @@ import {
   family,
   limitsLine,
   longPart,
+  toUsage,
   recapText,
   resetTime,
   statusText,
@@ -57,6 +58,30 @@ test('cost estimates use each model family price', () => {
   expect(usd(1.234)).toBe('$1.23')
   expect(usd(0.004)).toBe('<$0.01')
   expect(usd(0)).toBe('$0.00')
+})
+
+test('cache writes kept for one hour cost twice the input price; the rest of the writes keep the five-minute price', () => {
+  const none = { input: 0, output: 0, cacheRead: 0 }
+  // Opus: 1M written for five minutes $5, for one hour $8, 400K of the 1M for one hour $6.20.
+  expect(Math.round(estimateUsd({ ...none, cacheWrite: 1e6 }, 'opus') * 100)).toBe(500)
+  expect(Math.round(estimateUsd({ ...none, cacheWrite: 1e6, cacheWrite1h: 1e6 }, 'opus') * 100)).toBe(800)
+  expect(Math.round(estimateUsd({ ...none, cacheWrite: 1e6, cacheWrite1h: 4e5 }, 'opus') * 100)).toBe(620)
+  // What the API reports: the one-hour part is kept only when there is one, and never past the whole.
+  const api = { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 1000 }
+  expect(toUsage(api)).toEqual({ input: 10, output: 20, cacheRead: 30, cacheWrite: 1000 })
+  expect(toUsage({ ...api, ephemeral_5m_input_tokens: 1000, ephemeral_1h_input_tokens: 0 } as never)).toEqual({ input: 10, output: 20, cacheRead: 30, cacheWrite: 1000 })
+  expect(toUsage({ ...api, ephemeral_1h_input_tokens: 400 } as never)!.cacheWrite1h).toBe(400)
+  expect(toUsage({ ...api, ephemeral_1h_input_tokens: 5000 } as never)!.cacheWrite1h).toBe(1000)
+  expect(toUsage({ ...api, cache_creation: { ephemeral_1h_input_tokens: 700 } } as never)!.cacheWrite1h).toBe(700)
+  // It adds up with the rest, and stays absent when neither side has one.
+  const a = toUsage({ ...api, ephemeral_1h_input_tokens: 400 } as never)!
+  expect(addUsage(a, toUsage(api))!.cacheWrite1h).toBe(400)
+  expect(addUsage(a, a)!.cacheWrite1h).toBe(800)
+  expect('cacheWrite1h' in addUsage(toUsage(api), toUsage(api))!).toBe(false)
+  // A long Haiku request keeps its one-hour part: (2000 + 12500 + 7500) x 5 = $0.11.
+  const big = { input: 20_000, output: 0, cacheRead: 0, cacheWrite: 100_000, cacheWrite1h: 100_000 }
+  expect(longPart(big, 'claude-haiku-5-5')).toEqual(big)
+  expect(Math.round(estimateUsd({ ...big, long: big }, 'claude-haiku-5-5') * 1e4)).toBe(1100)
 })
 
 test("Haiku's long-prompt rate card: a request whose prompt is over 100K tokens costs five times the table; the rest of the usage does not", () => {
