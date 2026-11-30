@@ -6,6 +6,7 @@
 
 - **The agents panel:** a panel beside the chat in the Claude desktop app shows the main agent and every helper it starts (what each is doing, its model, spend and context) and lets you steer them without interrupting. In the terminal and editors the same views are text. See [The panel](#the-panel-desktop-app).
 - **Smart rules:** coordination rules added to every chat while `/muka smart` is on: task sizes, plan then swarm, which helper model to use, stop rules and question rules. `/muka smart off` turns them all off; `/muka rule <id> off` turns off one. See [Smart rules](#smart-rules).
+- **Modes:** three skill packs you switch on when you need them: Design, Architecture and Analysis. A mode that is on tells Claude to load its skill before that kind of work; a mode that is off sends nothing, and its skill answers with one line saying it is off. See [Modes](#modes).
 - **Setup:** `/muka setup` installs the helper agents, the `verify` and `muka-helpers` skills, the status line and the settings in one go, backing up anything it replaces; `/muka setup undo` puts the backups back. See [Setup](#setup).
 
 Muka makes no network calls of its own and only watches your agents unless you switch on one of its guards (details in [What Muka does on your computer](#what-muka-does-on-your-computer)).
@@ -55,6 +56,8 @@ To remove what setup installed, type `/muka setup undo`; `/muka all off` switche
 | `/muka smart` / `/muka smart off` | The coordination rules (on by default) |
 | `/muka rules` | Each rule, on or off, and how often its check fired this session |
 | `/muka rule <id> on` / `/muka rule <id> off` | Switch one rule (`/muka rule all off` for every one) |
+| `/muka modes` | Each mode, on or off, and its skill |
+| `/muka mode <id> on` / `/muka mode <id> off` | Switch one mode: `design`, `architecture` or `analysis` (`/muka mode all off` for every one; `/muka design on` and the like are shortcuts) |
 | `/muka all on` / `/muka all off` | Panel and rules together |
 | `/muka setup` / `/muka setup undo` | Install, or put back, the agents, the verify and muka-helpers skills, status line and settings |
 | `/muka budget 5` / `/muka budget off` | A spending cap per prompt (none by default) |
@@ -138,6 +141,30 @@ The rules are a registry of nine separate rules. Each one can be switched on or 
 Every check that fires is counted for the session and listed under ♻️ in ⚠️ Alerts.
 
 To switch a rule: `/muka rule verify off`, `/muka rule verify on`, or `/muka rule all on|off`; or open the 🧠 **Rules** tab in the panel, which shows each rule as a row (ON/OFF and "checked: n") with a button per rule plus **All on** and **All off**. The choice is kept across chats (store key `rulesOff`), and switching tells the current chat at once in one short note. A small chat gets no more rule text than before the rules were split.
+
+## Modes
+
+A mode is a skill pack you switch on for the kind of work in front of you and off again when it is done. All three are off by default, the choice is kept across chats (store key `modesOn`), and they are separate from the rules: `/muka smart off` does not touch them.
+
+| Id | Mode | Skill | What it makes Claude do |
+|---|---|---|---|
+| `design` | 🎨 Design | `muka:design` | Before designing, building or changing an interface: read the project's own design system first, design the states before the polish, keep motion to a small budget, and look at the result in the browser or a screenshot at phone and desktop widths |
+| `architecture` | 🏛 Architecture | `muka:architecture` | Before deciding how a system or feature is structured: read what exists, state the forces, compare at least two options, say how it fails, and write the decision down |
+| `analysis` | 🔎 Analysis | `muka:analysis` | Before proposing or building: analyse the need or the existing system (actors, today's flow, data, rules, requirements, open questions), with evidence |
+
+Switch one with `/muka mode design on` (or `/muka design on`), the Modes row on the Bridge, the Modes group in the ☰ Menu, or the checkboxes on the 🧠 Rules tab, which now lists the rules and the modes together. `/muka modes` prints the list.
+
+While a mode is on:
+
+- **A short note** rides the first prompt of each conversation (and again after a compaction) telling Claude to load the mode's skill before that kind of work. Switching a mode on in the middle of a chat sends the note at once; switching it off sends one line saying so. The note travels with the prompt, not in the rules block, so the prompt cache is not disturbed.
+- **Helpers hear it too:** every helper that writes code gets one line per active mode with its brief.
+- **Design is checked:** an interface file (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.html`, `.css`, `.scss`, `.sass`, `.less`, `.astro`) edited by an agent that has not loaded `muka:design` brings one note per prompt, an Alerts line, and a count in `/muka modes`.
+
+While a mode is off, nothing is sent, and if Claude loads the skill anyway it gets one line saying the mode is off instead of the skill's text.
+
+The skills ship inside the plugin (`skills/design`, `skills/architecture`, `skills/analysis`), so they are there whenever Muka is enabled and need no `/muka setup`. They are plain text: no hooks, no scripts, no network steps.
+
+**Where the design skill comes from.** It is Muka's own text, informed by six public MIT-licensed design skills: [Taste Skill](https://github.com/Leonxlnx/taste-skill), [Emil Kowalski's design engineering skill](https://github.com/emilkowalski/skills), [Vercel's web design guidelines](https://github.com/vercel-labs/agent-skills), [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill), [Anti UI Slop](https://github.com/uizze/uizze) and [ThinkUI](https://github.com/Dionisselami/thinkui). None of their text, hooks, scripts or paid services is included. The architecture and analysis skills are written from established practice.
 
 ## Caching
 
@@ -246,7 +273,7 @@ Muka runs inside Claude Code as a plugin. Everything it does:
 - **Files it writes:** when output trimming applies (auto or on), the full text of each trimmed output to `~/.claude/muka-outputs` (30 files, rotating). And only during `/muka setup` and `/muka setup undo`: the helper agents in `~/.claude/agents`, the verify and muka-helpers skills in `~/.claude/skills/verify` and `~/.claude/skills/muka-helpers`, `~/.claude/statusline.js`, `~/.claude/settings.json`, and backups of whatever they replace in `~/.claude/backups`. Its own state (panel views, the prompt log for `/muka recap` and `/muka report`, kept 14 days) lives in Claude Code's plugin store.
 - **Files it reads:** your settings during setup, `~/.claude.json` and `~/.claude/skills` for `/muka rea`, and the files the agents change (to show their diffs).
 - **Model calls:** one, the 💡 Reflect review, and only when you press it.
-- **What it changes in a conversation:** the rules block at the start of a chat (while smart is on), short notes added after tool results (waste nudges, budget warnings, your steering notes), a short brief added to the task of a helper that writes code, a helper's model when you turn the model guard on, and a refused shell command when you turn the delete guard on and answer Block.
+- **What it changes in a conversation:** the rules block at the start of a chat (while smart is on), a short note per mode you switched on (and one line in place of a mode skill's text while that mode is off), short notes added after tool results (waste nudges, budget warnings, your steering notes), a short brief added to the task of a helper that writes code, a helper's model when you turn the model guard on, and a refused shell command when you turn the delete guard on and answer Block.
 - **Notifications:** sounds, desktop notifications and phone pushes go through Claude Code's own notification features (`/muka ping off` stops them).
 
 Is it cheaper? Unproven yet. `/muka report` measures spend by model, helper and task size from your own prompts; give it a week, and compare a week with `/muka smart off`.
