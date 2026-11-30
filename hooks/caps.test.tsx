@@ -89,6 +89,8 @@ test('thin briefs: code-writing helpers need 200 characters and a file-like toke
   expect(isThinBrief('Explore', 'x'.repeat(100))).toBe(false)
   // Readers other than Explore and forks are not checked.
   expect(isThinBrief('reviewer', 'p')).toBe(false)
+  // web-fetch only reads a page: a URL and a question are a whole brief.
+  expect(isThinBrief('web-fetch', 'Read https://example.com and say what it sells.')).toBe(false)
   expect(isThinBrief('fork', 'p')).toBe(false)
 })
 
@@ -129,7 +131,7 @@ test('the cache-drop cause names an effort change after a model change and befor
 const engine = (on: On, store: Record<string, unknown> = {}) => {
   const files = new Map<string, string>()
   const prompts: string[] = []
-  const said = { size: '' }
+  const said = { size: '', chunks: [] as unknown[] }
   mock.store(on, store)
   mock.env(on, { USERPROFILE: 'C:\\Users\\tester' })
   mock.clock(on, { now: T0 })
@@ -149,6 +151,8 @@ const engine = (on: On, store: Record<string, unknown> = {}) => {
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.step', async function* (_, e) {
+    // The response as it streams (text, then a tool call), when a test sets it.
+    for (const chunk of said.chunks) yield chunk as never
     return { turnId: e.turnId, index: e.index, answer: said.size ? `Size: ${said.size}` : '', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
   on('turn.complete', (_, e) => ({ text: e.answer, usage: e.usage }))
@@ -476,6 +480,86 @@ test('main model: a task sized S on an Opus main chat brings one note per sessio
 })
 
 // ---------------------------------------------------------------------------
+// The size, read while the response streams: a step's tool calls run before the step ends.
+
+const TEXT = (text: string) => ({ kind: 'text', index: 0, text })
+const TOOL = { kind: 'tool', index: 1, id: 't1', name: 'Grep' }
+/** One streamed step of Main's; `during` runs when the tool call begins, before the step ends. */
+const streamed = async ($: Engine, model: string, during: () => Promise<void>): Promise<unknown[]> => {
+  const seen: unknown[] = []
+  for await (const chunk of $.turn.step({ turnId: 's', index: 0, model, messageCount: 1 } as never)) {
+    seen.push(chunk)
+    if ((chunk as { kind?: string }).kind === 'tool') await during()
+  }
+  return seen
+}
+
+test('the size said in a step counts for that step\'s own tool calls: no "not sized" note, and every chunk passes unchanged', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  await $.turn.start({ turnId: 'a', text: 'a medium thing' } as never)
+  said.size = 'M'
+  said.chunks = [TEXT('Size'), TEXT(': M (two files and their tests).'), TOOL]
+  const during: string[] = []
+  const seen = await streamed($, 'claude-opus-5-5', async () => {
+    for (let i = 0; i < 4; i++) during.push(...(await notes($)))
+  })
+  expect(during).toEqual([])
+  expect(seen).toEqual(said.chunks)
+  expect((await muka($, 'caps')).text).toContain('for a task sized M')
+})
+
+test('a size letter at the end of the text so far is not read yet ("Size: Small" is no size), and the text is whole when a tool call begins', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  // "Size: S" then "mall change": no size, so the third call brings the note.
+  await $.turn.start({ turnId: 'a', text: 'a thing' } as never)
+  said.chunks = [TEXT('Size: S'), TEXT('mall change.'), TOOL]
+  const first: string[] = []
+  await streamed($, 'claude-sonnet-5-5', async () => {
+    for (let i = 0; i < 3; i++) first.push(...(await notes($)))
+  })
+  expect(first).toHaveLength(1)
+  expect(first[0]).toContain('you have not sized this task yet')
+  // "Size: L" as the last words before the tool call: read when the call begins.
+  await $.turn.start({ turnId: 'b', text: 'a large thing' } as never)
+  said.chunks = [TEXT('Size: L'), TOOL]
+  const second: string[] = []
+  await streamed($, 'claude-sonnet-5-5', async () => {
+    for (let i = 0; i < 3; i++) second.push(...(await notes($)))
+  })
+  expect(second).toEqual([])
+  expect((await muka($, 'caps')).text).toContain('for a task sized L')
+})
+
+test('main model, streamed: S on Opus is told on that step\'s own tool result; an untold note does not cross into the next prompt', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  await $.turn.start({ turnId: 'a', text: 'fix a typo' } as never)
+  said.chunks = [TEXT('Size: S (one typo).\n'), TOOL]
+  const during: string[] = []
+  await streamed($, 'claude-opus-5-5', async () => {
+    during.push(...(await notes($)))
+  })
+  expect(during).toEqual([mainModelNote('opus')])
+  // A new session: an S answer with no tool call leaves the note untold; the next prompt (sized M) must not get it.
+  await start($)
+  said.chunks = []
+  said.size = 'S'
+  await $.turn.start({ turnId: 'b', text: 'what is this?' } as never)
+  for await (const chunk of $.turn.step({ turnId: 'b', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void chunk
+  await $.turn.start({ turnId: 'c', text: 'a medium thing' } as never)
+  said.size = 'M'
+  for await (const chunk of $.turn.step({ turnId: 'c', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void chunk
+  expect(await notes($)).toEqual([])
+  // Never told, so a later S task still brings it, once.
+  await $.turn.start({ turnId: 'd', text: 'another typo' } as never)
+  said.size = 'S'
+  for await (const chunk of $.turn.step({ turnId: 'd', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void chunk
+  expect(await notes($)).toEqual([mainModelNote('opus')])
+})
+
+// ---------------------------------------------------------------------------
 // A task with no size, a sub-master's own total, and the effort check.
 
 test('a task with no size: three helpers while the size rule is on, one note asking for the size, and never a refusal', async ($, on) => {
@@ -544,4 +628,18 @@ test('a helper started with a model but no effort brings one note per prompt; wi
   await muka($, 'rule models off')
   await $.turn.start({ turnId: 'c', text: 'once more' } as never)
   expect(await agentCall({ model: 'opus' })).toEqual([])
+})
+
+test('web-fetch only reads: its brief goes as written (no sub-master rules) and brings no thin-brief note', async ($, on) => {
+  const { prompts } = engine(on)
+  await start($)
+  await muka($, 'rule size off')
+  await $.turn.start({ turnId: 'a', text: 'go' } as never)
+  const ask = 'Read https://example.com and say what it sells.'
+  await spawn($, 'web-fetch', { prompt: ask, model: 'haiku' })
+  expect(prompts.at(-1)).toBe(ask)
+  expect(await notes($)).toEqual([])
+  // A builder still gets the short rules.
+  await spawn($, 'builder')
+  expect(prompts.at(-1)).toContain("Muka (the user's coordination rules)")
 })

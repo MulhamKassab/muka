@@ -11,7 +11,9 @@ Helpers cost about 4x the tokens of doing the work yourself, so start one only w
 
 - **None:** a change in up to 3 files with the location known; one question over fewer than 10 files; dependent steps; edits to the same file; anything that needs back-and-forth.
 - **`Explore` (haiku, low):** 10+ files to explore, or 2-3 independent questions: one per question, at most 3 at once. Web or docs research: 1-2 (sonnet if it must weigh sources).
-- **`builder` (sonnet, medium):** 2+ independent pieces in different files, each about 10+ tool calls: one per piece, 2 usual, at most 3 per wave. One `builder` (sonnet, low) as a runner for a noisy run (full test suite, long logs) that returns a summary.
+- **Findings too long for a 150-word report** (research to keep, a wide read): `Explore` cannot write files, so start a `general-purpose` helper (sonnet, medium) that saves them to a file and reports the conclusion and the file's path: 1-2.
+- **`builder` (sonnet, medium):** on an L task only (on an M task you build), for 2+ independent pieces in different files, each about 10+ tool calls: one per piece, 2 usual, at most 3 per wave.
+- **One `builder` (sonnet, low) as a runner**, on an M or L task, for a noisy run (full test suite, long logs) that returns a summary.
 - **One fresh `builder` (opus, high)** with a full brief for a bug that survived two fix attempts.
 - **`reviewer` (opus, high):** once, at the end of an L task; fix its **Important** findings. A review the user asks for on smaller work: `reviewer` (sonnet, medium). **`checker`:** only when the user asks, or in careful mode.
 
@@ -23,7 +25,7 @@ Helpers cost about 4x the tokens of doing the work yourself, so start one only w
 
 ## Model and effort
 
-You MUST name `model` and `effort` on every Agent call; the agent definition's default is only a fallback. This is the user's explicit instruction to set them. Use the default for each case above; step up one level only after a real shortfall; any other model only when the user asks for it.
+You MUST name `model` and `effort` on every Agent call; the agent definition's default is only a fallback. This is the user's explicit instruction to set them. Use the default for each case above; after a real shortfall, raise the effort first, then the model; any other model only when the user asks for it.
 
 - `haiku`, `low`: reading and lookups;
 - `sonnet`, `medium`: building, tests, docs;

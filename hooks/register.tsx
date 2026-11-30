@@ -95,7 +95,7 @@ export const RULES: Rule[] = [
     text: [
       '## Models',
       '',
-      "You MUST name `model` and `effort` on every Agent call (the user's explicit instruction; the agent default is a fallback): `haiku`/`low` reading, `sonnet`/`medium` building, `opus`/`high` only for an L review or a bug that survived two fixes. Step up a level only after a real shortfall. Main chat: S work on Opus or Fable? Say in one line a Sonnet chat would do. Load the muka:helpers skill first.",
+      "You MUST name `model` and `effort` on every Agent call (the user's explicit instruction; the agent default is a fallback): `haiku`/`low` reading, `sonnet`/`medium` building, `opus`/`high` only for an L review or a bug that survived two fixes. On a real shortfall: effort up, then model. Main chat: S work on Opus or Fable? Say in one line a Sonnet chat would do. Load the muka:helpers skill first.",
     ].join('\n'),
   },
   {
@@ -1773,10 +1773,16 @@ export const recapText = (entries: LogEntry[], dayLabel: string): string => {
 type Size = 'S' | 'M' | 'L'
 const SIZE_RANK: Record<Size, number> = { S: 0, M: 1, L: 2 }
 
-/** The size Claude gave a task, from a "Size: M" line in its text; undefined when none. */
-export const sizeIn = (text: string): Size | undefined => {
+/**
+ * The size Claude gave a task, from a "Size: M" line in its text; undefined
+ * when none. `open` is for a text still arriving: a letter at its very end may
+ * be the start of a word ("Size: Small"), so it is not read yet.
+ */
+export const sizeIn = (text: string, open = false): Size | undefined => {
   const m = text.match(/\bSize\b\s*\**\s*[:=]\s*\**\s*(S|M|L)\b/)
-  return m ? (m[1] as Size) : undefined
+  if (!m) return undefined
+  if (open && (m.index ?? 0) + m[0].length >= text.length) return undefined
+  return m[1] as Size
 }
 
 /** How big a finished prompt really was, by its helpers and steps. */
@@ -4526,6 +4532,10 @@ let mainHelpers = 0
 let sizeRuleNoted = false
 /** Whether this session already got the main-model note (once per session, so it never nags). */
 let mainModelNoted = false
+/** That note while it waits for Main's next tool result: one still waiting at a new prompt is dropped, not told about the wrong task. */
+let mainModelPending: string | undefined
+/** How much of a streaming answer is searched for its size line; the whole answer is read when the step ends. */
+const SIZE_SNIFF_CHARS = 4000
 
 /** The helpers rule's note: a finished helper of that type already holds the context. */
 export const reuseNote = (type: string): string =>
@@ -4700,6 +4710,10 @@ const tellStarter = async ($: EngineInterface, parentId: string | undefined, sta
   await update($, steer, l => [...l, steerNote].slice(-20))
 }
 
+/** Skill tool calls and helper starts in flight: a mode skill expanded with neither around it was typed by the user. */
+let skillCalls = 0
+let spawning = 0
+
 /** A Skill call names a mode's skill (`muka:<id>`): the mode it loads, or undefined. A bare `<id>` is someone else's skill. */
 export const modeOfSkill = (skill: unknown): string | undefined => {
   if (typeof skill !== 'string') return undefined
@@ -4748,7 +4762,7 @@ export const guardModel = (type: string, model: string | undefined): 'haiku' | '
 }
 
 /** Helper types that only read or review: they never start helpers of their own. */
-const READERS = new Set(['Explore', 'reviewer', 'checker', 'Plan', 'claude-code-guide', 'statusline-setup'])
+const READERS = new Set(['Explore', 'reviewer', 'checker', 'Plan', 'claude-code-guide', 'statusline-setup', 'web-fetch'])
 
 /** How deep an agent sits: 0 for the master, 1 for a helper it started, 2 for a sub-helper. */
 export const levelOf = (list: SubAgent[], parentId: string | undefined): number => {
@@ -4766,7 +4780,7 @@ export const helperBrief = (level: number): string =>
   [
     `Muka (the user's coordination rules), for this helper (level ${level}; the master is 0):`,
     '- You are a sub-master: do the piece yourself. Start helpers only for an L piece whose parts have their own files: at most 2, and at most two levels below the master. Plan it in a few lines, fit and test their work. Reuse (SendMessage) a helper that holds the context; none for a change in up to 3 files with a known location.',
-    '- Name model and effort on every helper: Explore haiku/low; builder sonnet/medium; opus/high only for a bug that survived two fixes or an L review. Step up one level only after a real shortfall.',
+    '- Name model and effort on every helper: Explore haiku/low; builder sonnet/medium; opus/high only for a bug that survived two fixes or an L review. After a real shortfall, raise the effort first, then the model.',
     '- Brief: the objective, the exact files, what is known, done-when, the output format. Report in at most 150 words: Changed / Tested / Open issues. Never ask the user; report a question up.',
     '- The same error twice: change the approach. Keep tool output small (Grep, line ranges).',
   ].join('\n')
@@ -5537,6 +5551,7 @@ export const register: Register = on => {
     mainHelpers = 0
     sizeRuleNoted = false
     mainModelNoted = false
+    mainModelPending = undefined
     // The prompt cache: a session.start that finds a turn already behind it is a reload (or a toggle) that may have changed the prompt prefix.
     const storedTtl = await $.store.get('cacheTtlMin').catch(() => undefined)
     cacheTtlMin = typeof storedTtl === 'number' && storedTtl > 0 ? storedTtl : CACHE_TTL_DEFAULT
@@ -5575,6 +5590,8 @@ export const register: Register = on => {
         if (prefixed || e.pluginName === 'muka') {
           const mode = MODES.find(m => m.id === (prefixed ? name.slice(5) : name))
           if (mode && !modesOn.includes(mode.id)) return { text: modeOffStub(mode) }
+          // On, and read with no Skill call and no helper start around it: you typed it, so Main has loaded it.
+          if (mode && skillCalls === 0 && spawning === 0) modeLoaded.add(`main|${mode.id}`)
         }
       } catch {
         // Best effort: the skill reads as it is.
@@ -5709,7 +5726,14 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     } catch {
       // A slip here leaves the spawn as asked.
     }
-    const started = await next(call)
+    // A skill preloaded into the helper is expanded inside this start: it is the helper's, not Main's.
+    spawning += 1
+    let started: Awaited<ReturnType<typeof next>>
+    try {
+      started = await next(call)
+    } finally {
+      spawning -= 1
+    }
     try {
       if (started.agentId) {
         const agent: SubAgent = {
@@ -5821,7 +5845,15 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     } catch {
       // Recording is best effort; the call goes on untouched.
     }
-    const ran = await next(e)
+    // A skill the Skill tool loads is expanded inside this call: it is the caller's, counted below.
+    const isSkillCall = e.tool === 'Skill'
+    if (isSkillCall) skillCalls += 1
+    let ran: Awaited<ReturnType<typeof next>>
+    try {
+      ran = await next(e)
+    } finally {
+      if (isSkillCall) skillCalls -= 1
+    }
     // For /muka audit: one more use of this tool server or plugin skill.
     try {
       const used = ran.deny === undefined && !isGuardQuestion && !isOwnPush ? useOf(e.tool, args) : undefined
@@ -6032,21 +6064,50 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       if (effortSeen.last !== undefined && now !== undefined && now !== effortSeen.last) cacheSeen.effortChanged = true
       if (now !== undefined) effortSeen.last = now
     }
-    const step = yield* next(e)
+    // The size is said: kept for this prompt's checks, and the models rule's
+    // main-chat check runs (S work on Opus or Fable is told once per session).
+    const sizeLearned = async (size: Size): Promise<void> => {
+      promptStats.size = size
+      const raw = (e as { model?: unknown }).model
+      const model = typeof raw === 'string' && raw ? raw : (await read($, main)).model
+      const f = ruleOn('models') ? mainModelDue(size, model, mainModelNoted) : undefined
+      if (f) {
+        mainModelNoted = true
+        mainModelPending = mainModelNote(f)
+        wasteState.pendingMain.push(mainModelPending)
+        await ruleHit($, 'models', 'Main', `task sized S on ${f}: a Sonnet chat would do it for less`)
+      }
+    }
+    // A step's tool calls run before the step ends, so Main's size line is read
+    // as its text streams: as soon as it is whole, and at the latest when the
+    // first tool call begins. Every chunk passes as it came.
+    const stream = next(e)
+    let heard = ''
+    for await (const chunk of stream) {
+      try {
+        if (e.agentId === undefined && promptStats.size === undefined) {
+          const c = chunk as { kind?: unknown; text?: unknown }
+          if (c.kind === 'text' && typeof c.text === 'string' && heard.length < SIZE_SNIFF_CHARS) {
+            heard += c.text
+            const size = sizeIn(heard, true)
+            if (size) await sizeLearned(size)
+          } else if (c.kind === 'tool') {
+            const size = sizeIn(heard)
+            if (size) await sizeLearned(size)
+          }
+        }
+      } catch {
+        // Best effort: the chunk passes as it came.
+      }
+      yield chunk
+    }
+    const step = await stream.result
     void writeLive($, false).catch(() => undefined)
     try {
+      // The whole answer, for a response that did not stream or said its size late.
       if (e.agentId === undefined && promptStats.size === undefined && step.answer) {
         const size = sizeIn(step.answer)
-        if (size) promptStats.size = size
-        // The models rule, main chat: S work on Opus or Fable is told once per session.
-        const raw = (e as { model?: unknown }).model
-        const model = typeof raw === 'string' && raw ? raw : (await read($, main)).model
-        const f = ruleOn('models') ? mainModelDue(size, model, mainModelNoted) : undefined
-        if (f) {
-          mainModelNoted = true
-          wasteState.pendingMain.push(mainModelNote(f))
-          await ruleHit($, 'models', 'Main', `task sized S on ${f}: a Sonnet chat would do it for less`)
-        }
+        if (size) await sizeLearned(size)
       }
       // Main's request just ended: the prompt cache's clock starts over.
       if (e.agentId === undefined) await markCacheEnd($, await clockNow($))
@@ -6099,6 +6160,15 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       modeNoted.clear()
       mainHelpers = 0
       sizeRuleNoted = false
+      // The main-model note of the last prompt, never told (that prompt made no tool call after its size): dropped, and due again.
+      if (mainModelPending !== undefined) {
+        const at = wasteState.pendingMain.indexOf(mainModelPending)
+        if (at >= 0) {
+          wasteState.pendingMain.splice(at, 1)
+          mainModelNoted = false
+        }
+        mainModelPending = undefined
+      }
       const prompt = clip(clean(e.text), 120)
       await update($, main, m => ({ ...m, current: undefined, isWorking: true, stepCount: 0, turnStartedAt: Date.now(), turnEndedAt: undefined, prompt, promptCostStart: m.costUsd ?? 0, promptBudget: undefined, budgetStage: 0, verify: undefined }))
     } else {

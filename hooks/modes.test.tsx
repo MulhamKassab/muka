@@ -16,7 +16,7 @@ const PANE = {
   props: { title: 'Muka', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
 } as const
 
-type Seen = { appended: string[]; prompts: string[]; stored: Record<string, unknown> }
+type Seen = { appended: string[]; prompts: string[]; stored: Record<string, unknown>; skillRead?: () => Promise<unknown> }
 
 const engine = (on: On, store: Record<string, unknown> = {}): Seen => {
   const seen: Seen = { appended: [], prompts: [], stored: { ...store } }
@@ -47,13 +47,18 @@ const engine = (on: On, store: Record<string, unknown> = {}): Seen => {
   })
   on('prompt.context', (_, e) => ({ blocks: e.blocks }) as never)
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
-  on('agent.spawn', (_, e) => {
+  // With skillRead set, the engine expands a skill inside a Skill call and inside a helper's start (a preload).
+  on('agent.spawn', async (_, e) => {
+    if (seen.skillRead) await seen.skillRead()
     seen.prompts.push(e.prompt)
     return { model: 'claude-sonnet-5-5', agentId: `agent-${++spawned}` }
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer, usage: e.usage }))
-  on('tool.call', () => ({ result: {}, text: 'ok' }) as never)
+  on('tool.call', async (_, e) => {
+    if (seen.skillRead && (e as { tool?: string }).tool === 'Skill') await seen.skillRead()
+    return { result: {}, text: 'ok' } as never
+  })
   return seen
 }
 
@@ -242,6 +247,31 @@ test('the design check stays quiet after a Skill call for muka:design while the 
   await muka($, 'mode design on')
   await edit($, 'C:\\work\\src\\Other.tsx')
   expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'r' } as never))).toEqual([DESIGN_CHECK_NOTE])
+})
+
+test("a typed /muka:design counts as loaded for Main; one read inside a helper's Skill call or a helper's start does not", async ($, on) => {
+  const seen = engine(on, { modesOn: ['design'], rulesOff: ['size'] })
+  on('skill.prompt', (_, e) => ({ text: e.text }))
+  await start($)
+  const typed = () => $.skill.prompt({ skill: 'muka:design', text: 'THE SKILL', pluginName: 'muka' } as never)
+  seen.skillRead = typed
+  // A helper starts with the skill preloaded, then loads it again with the Skill tool: neither is Main's.
+  await $.agent.spawn({ subagentType: 'builder', description: 'Build', prompt: BRIEF, model: 'sonnet' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'muka:design', agentId: 'agent-1' } as never)
+  await edit($, 'C:\\work\\src\\Page.tsx')
+  expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'x' } as never))).toEqual([DESIGN_CHECK_NOTE])
+  // You type /muka:design: the engine expands it with no Skill call and no helper start around it.
+  await typed()
+  await newPrompt($, 't2')
+  await edit($, 'C:\\work\\src\\Page.tsx')
+  expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'y' } as never))).toEqual([])
+  // Typed while the mode is off, it read the stub: that does not count once the mode is on.
+  await muka($, 'mode design off')
+  await start($)
+  await typed()
+  await muka($, 'mode design on')
+  await edit($, 'C:\\work\\src\\Other.tsx')
+  expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'z' } as never))).toEqual([DESIGN_CHECK_NOTE])
 })
 
 test('skill.prompt: a Muka mode skill reads as an off stub while its mode is off, and as itself when on', async ($, on) => {

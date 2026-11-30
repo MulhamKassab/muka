@@ -77,7 +77,7 @@ test('the new rule texts say what the rule controller asks', () => {
   const text = (id: string) => RULES.find(r => r.id === id)!.text
   expect(text('models')).toMatch(/MUST name `model` and `effort` on every Agent call/)
   expect(text('models')).toMatch(/default is a fallback/)
-  expect(text('models')).toMatch(/Step up a level only after a real shortfall/)
+  expect(text('models')).toMatch(/On a real shortfall: effort up, then model\./)
   expect(text('models')).toContain('`opus`/`high` only for an L review or a bug that survived two fixes')
   expect(text('models')).toContain('`sonnet`/`medium` building')
   expect(text('models')).toContain('`haiku`/`low` reading')
