@@ -164,7 +164,7 @@ While a mode is off, nothing is sent, and if Claude loads the skill anyway it ge
 
 The skills ship inside the plugin (`skills/design`, `skills/architecture`, `skills/analysis`), so they are there whenever Muka is enabled and need no `/muka setup`. They are plain text: no hooks, no scripts, no network steps.
 
-**Where the design skill comes from.** It is Muka's own text, informed by six public MIT-licensed design skills: [Taste Skill](https://github.com/Leonxlnx/taste-skill), [Emil Kowalski's design engineering skill](https://github.com/emilkowalski/skills), [Vercel's web design guidelines](https://github.com/vercel-labs/agent-skills), [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill), [Anti UI Slop](https://github.com/uizze/uizze) and [ThinkUI](https://github.com/Dionisselami/thinkui). None of their text, hooks, scripts or paid services is included. The architecture and analysis skills are written from established practice.
+**Where the design skill comes from.** It is Muka's own text, informed by six public design skills: [Taste Skill](https://github.com/Leonxlnx/taste-skill), [Emil Kowalski's design engineering skill](https://github.com/emilkowalski/skills), [Vercel's web design guidelines](https://github.com/vercel-labs/agent-skills), [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill), [Anti UI Slop](https://github.com/uizze/uizze) and [ThinkUI](https://github.com/Dionisselami/thinkui). None of their text, hooks, scripts or paid services is included. The architecture and analysis skills are written from established practice.
 
 ## Caching
 

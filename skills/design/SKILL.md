@@ -117,7 +117,7 @@ Report in three lines:
 
 ## Sources
 
-This skill is Muka's own text, informed by these MIT-licensed public skills:
+This skill is Muka's own text, informed by these public skills:
 - Emil Design Engineering (emil-design-eng): https://github.com/emilkowalski/skills
 - Web Design Guidelines (Vercel): https://github.com/vercel-labs/agent-skills
 - Anti UI Slop (UIZZE): https://github.com/uizze/uizze
