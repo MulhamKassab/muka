@@ -1,6 +1,6 @@
 ---
 name: design
-description: Use when Muka's Design mode is on (a "Design mode is on" note in the chat) or the user asks for design-focused interface work. Covers how to design, build and review screens: project design system first, states, layout, type and colour floors, motion budget, platform hygiene, a visual check and a finish gate.
+description: Use when Muka's Design mode is on (a "Design mode is on" note in the chat) or the user asks for design-focused interface work. Covers how to design, build and review screens, with the project's design system first, then states, layout, type and colour floors, a motion budget, platform hygiene, a visual check and a finish gate.
 ---
 
 # Design
