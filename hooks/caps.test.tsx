@@ -559,6 +559,22 @@ test('main model, streamed: S on Opus is told on that step\'s own tool result; a
   expect(await notes($)).toEqual([mainModelNote('opus')])
 })
 
+test('a response cut short (its stream closed after the first chunk) breaks nothing: the size heard so far counts and the next step runs', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  await $.turn.start({ turnId: 'a', text: 'a medium thing' } as never)
+  said.chunks = [TEXT('Size: M, then more text'), TEXT(' that never arrives.'), TOOL]
+  for await (const chunk of $.turn.step({ turnId: 'a', index: 0, model: 'claude-sonnet-5-5', messageCount: 1 } as never)) {
+    void chunk
+    break
+  }
+  expect((await muka($, 'caps')).text).toContain('for a task sized M')
+  // The next step streams whole.
+  said.chunks = [TEXT('Carrying on.'), TOOL]
+  expect(await streamed($, 'claude-sonnet-5-5', async () => undefined)).toEqual(said.chunks)
+  expect(await notes($)).toEqual([])
+})
+
 // ---------------------------------------------------------------------------
 // A task with no size, a sub-master's own total, and the effort check.
 

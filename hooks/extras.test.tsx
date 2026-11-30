@@ -241,6 +241,30 @@ test("the cost tab prices a helper's long Haiku request at five times, read from
   await ui.unmount()
 })
 
+test("a long Haiku request is counted when its response is whole, and once: a turn that completes before the step's own end still has it", async ($, on) => {
+  engine(on)
+  const big = { model: 'claude-haiku-5-5', input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+  on('turn.step', async function* (_, e) {
+    yield { kind: 'stop', stopReason: 'end_turn', usage: big } as never
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: big } as never
+  })
+  await start($)
+  await $.turn.start({ turnId: 't-0', text: 'read it all' } as never)
+  await $.agent.spawn({ prompt: BRIEF, description: 'Look', subagentType: 'Explore' } as never)
+  for await (const chunk of $.turn.step({ turnId: 't-1', index: 0, model: 'claude-haiku-5-5', messageCount: 1, agentId: 'agent-1' } as never)) {
+    // The engine may complete the turn as soon as the response is whole, before the step's own end.
+    if ((chunk as { kind?: string }).kind === 'stop') {
+      await $.turn.complete({ answer: 'x', durationMs: 5, isAborted: false, turnId: 't-1', agentId: 'agent-1', reason: 'answer', usage: big } as never)
+    }
+  }
+  // Five times $0.10; counted twice it would read $0.90, and missed, $0.10.
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-cost' })
+  expect(await ui.find({ type: 'Text', text: /Explore · haiku 5\.5\s+\$0\.50/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^haiku .*\$0\.50/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test('Blast radius shows a file\'s changes as a diff', async ($, on) => {
   engine(on)
   await start($)

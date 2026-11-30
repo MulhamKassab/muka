@@ -6116,10 +6116,25 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     // first tool call begins. Every chunk passes as it came.
     const stream = next(e)
     let heard = ''
+    // A request billed on a long-prompt rate card (Haiku over 100K): its usage is
+    // kept apart until the turn's total arrives. Counted once, when the response
+    // is whole (its `stop` chunk): the code after the stream can run after the
+    // turn has already completed.
+    let priced = false
+    const countLong = (used: ApiUsage | null | undefined): void => {
+      if (priced) return
+      priced = true
+      const part = longPart(toUsage(used ?? undefined), (used as { model?: string } | null | undefined)?.model ?? e.model)
+      if (part) {
+        const key = e.agentId ?? 'main'
+        longSeen.set(key, addUsage(longSeen.get(key), part)!)
+      }
+    }
     for await (const chunk of stream) {
       try {
+        const c = chunk as { kind?: unknown; text?: unknown; usage?: ApiUsage | null }
+        if (c.kind === 'stop') countLong(c.usage)
         if (e.agentId === undefined && promptStats.size === undefined) {
-          const c = chunk as { kind?: unknown; text?: unknown }
           if (c.kind === 'text' && typeof c.text === 'string' && heard.length < SIZE_SNIFF_CHARS) {
             heard += c.text
             const size = sizeIn(heard, true)
@@ -6136,14 +6151,9 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     }
     const step = await stream.result
     void writeLive($, false).catch(() => undefined)
-    // A request billed on a long-prompt rate card (Haiku over 100K): its usage is kept apart until the turn's total arrives.
+    // A response that did not stream its `stop` chunk: its usage, from the step's result.
     try {
-      const used = step.usage ?? undefined
-      const part = longPart(toUsage(used), used?.model ?? e.model)
-      if (part) {
-        const key = e.agentId ?? 'main'
-        longSeen.set(key, addUsage(longSeen.get(key), part)!)
-      }
+      countLong(step.usage)
     } catch {
       // Best effort: the turn is priced on one rate card.
     }
