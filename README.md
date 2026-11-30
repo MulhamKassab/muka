@@ -156,7 +156,7 @@ Switch one with `/muka mode design on` (or `/muka design on`), the Modes row on 
 
 While a mode is on:
 
-- **A short note** rides the first prompt of each conversation (and again after a compaction) telling Claude to load the mode's skill before that kind of work. Switching a mode on in the middle of a chat sends the note at once; switching it off sends one line saying so. The note travels with the prompt, not in the rules block, so the prompt cache is not disturbed.
+- **A short note** rides the first prompt of each conversation (and again after a compaction) telling Claude to load the mode's skill before that kind of work. Switching a mode on in the middle of a chat sends the note at once; switching it off sends one line saying so, if this chat had been told it was on. The note travels with the prompt, not in the rules block, so the prompt cache is not disturbed.
 - **Helpers hear it too:** every helper that writes code gets one line per active mode with its brief.
 - **Design is checked:** an interface file (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.html`, `.css`, `.scss`, `.sass`, `.less`, `.astro`) edited by an agent that has not loaded `muka:design` brings one note per prompt, an Alerts line, and a count in `/muka modes`.
 

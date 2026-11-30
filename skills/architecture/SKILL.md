@@ -1,6 +1,6 @@
 ---
 name: architecture
-description: Use when Muka's Architecture mode is on (an "Architecture mode is on" note in the chat) or the user asks how a system or feature should be structured. Covers forces, boundaries, data ownership, interfaces, options with trade-offs, failure modes, a short decision record and the smallest first slice.
+description: Use when Muka's Architecture mode is on (an "Architecture mode is on" note in the chat). Covers forces, boundaries, data ownership, interfaces, options with trade-offs, failure modes, a short decision record and the smallest first slice.
 ---
 
 # Architecture
@@ -123,8 +123,8 @@ Produce exactly these headings, in order. Small work uses one to three lines eac
 
 ## Does not cover
 
-- Understanding a request or an existing system in depth: use `muka:analysis` first, then come back here.
+- Understanding a request or an existing system in depth: analyse it first (through `muka:analysis` when Muka's Analysis mode is on), then come back here.
 - Detailed code design inside one module, naming, or test strategy.
 - Choosing vendors by price comparison beyond what the cost ceiling needs.
 
-If the need is unclear or the existing system is not understood, stop and use `muka:analysis` before deciding structure.
+If the need is unclear or the existing system is not understood, stop and analyse it first (with `muka:analysis` when that mode is on) before deciding structure.

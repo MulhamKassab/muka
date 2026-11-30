@@ -1,11 +1,11 @@
 ---
 name: analysis
-description: Use when Muka's Analysis mode is on (an "Analysis mode is on" note in the chat) or the user asks for analysis of a need or of an existing system before anything is proposed or built. Covers needs analysis (actors, current process, requirements, edge cases, open questions) and existing-system analysis (flows, data, dependencies, risks).
+description: Use when Muka's Analysis mode is on (an "Analysis mode is on" note in the chat). Covers needs analysis (actors, current process, requirements, edge cases, open questions) and existing-system analysis (flows, data, dependencies, risks).
 ---
 
 # Analysis
 
-Understand the need or the existing system first. Stop at analysis: design decisions go to `muka:architecture`.
+Understand the need or the existing system first, then carry on with the task. Keep design decisions out of the analysis itself.
 
 ## 1. Pick the entry point
 
@@ -28,7 +28,7 @@ Say the size in one line.
 - Mark assumptions as assumptions.
 - Ask the user only what the material cannot answer. Read first, ask second.
 - Every question carries a recommended answer, so the user can reply "yes".
-- Do not design or build. Hand design choices to `muka:architecture`.
+- Do not design or build inside the analysis. Finish it, show it, then carry on with what the user asked for; structural choices go through `muka:architecture` when Muka's Architecture mode is on.
 
 ## Part A: analyse a need
 
@@ -98,13 +98,13 @@ Use these headings, in order. Small work gets one to three lines each; write "no
 - Does every open question have a recommended answer?
 - Did I ask the user only what the material could not answer?
 - Is there an explicit out-of-scope and a "could not determine" list?
-- Did I stop before designing or building?
+- Did I finish the analysis before designing or building?
 - Did I write to the right place, without overwriting anything?
 
 ## Does not cover
 
-- Choosing how to structure the solution, comparing options, or recording a design decision: use `muka:architecture`.
+- Choosing how to structure the solution, comparing options, or recording a design decision: that is the next step, through `muka:architecture` when Muka's Architecture mode is on.
 - Writing code, tests or migrations.
 - Security penetration testing or performance profiling with tools; note the need and who should do it.
 
-When the analysis is done and a structural choice is next, hand over the requirements and findings to `muka:architecture`.
+When the analysis is done and a structural choice is next, carry the requirements and findings into it (through `muka:architecture` when that mode is on).

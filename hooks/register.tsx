@@ -4669,11 +4669,11 @@ const tellStarter = async ($: EngineInterface, parentId: string | undefined, sta
   await update($, steer, l => [...l, steerNote].slice(-20))
 }
 
-/** A Skill call names a mode's skill (`muka:<id>` or `<id>`): the mode it loads, or undefined. */
+/** A Skill call names a mode's skill (`muka:<id>`): the mode it loads, or undefined. A bare `<id>` is someone else's skill. */
 export const modeOfSkill = (skill: unknown): string | undefined => {
   if (typeof skill !== 'string') return undefined
   const s = skill.trim().toLowerCase()
-  return MODES.find(m => s === m.skill || s === m.id)?.id
+  return MODES.find(m => s === m.skill)?.id
 }
 
 /**
@@ -5795,11 +5795,11 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     } catch {
       // Best effort.
     }
-    // A Skill call for a mode's skill: that agent has loaded the mode.
+    // A Skill call for a mode's skill while that mode is on: that agent has loaded it (off, it only read the stub).
     try {
       if (e.tool === 'Skill' && ran.deny === undefined && ran.isError !== true) {
         const id = modeOfSkill(args.skill)
-        if (id) modeLoaded.add(`${e.agentId ?? 'main'}|${id}`)
+        if (id && modesOn.includes(id)) modeLoaded.add(`${e.agentId ?? 'main'}|${id}`)
       }
     } catch {
       // Best effort.

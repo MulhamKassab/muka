@@ -212,7 +212,7 @@ test('the design check: once per prompt, not after the skill is loaded, not for 
   await ui.unmount()
 })
 
-test('the design check stays quiet after a Skill call for muka:design (or design), and per agent', async ($, on) => {
+test('the design check stays quiet after a Skill call for muka:design while the mode is on, and per agent', async ($, on) => {
   engine(on, { modesOn: ['design'], rulesOff: ['size'] })
   await start($)
   await $.agent.spawn({ subagentType: 'builder', description: 'Build', prompt: BRIEF, model: 'sonnet' } as never)
@@ -223,15 +223,25 @@ test('the design check stays quiet after a Skill call for muka:design (or design
   await edit($, 'C:\\work\\src\\Card.vue', 'agent-1')
   expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'y' } as never))).toEqual([])
   expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'y', agentId: 'agent-1' } as never))).toEqual([DESIGN_CHECK_NOTE])
+  // A skill of someone else's that happens to be called design is not Muka's.
   await $.tool.call({ tool: 'Skill', skill: 'design', agentId: 'agent-1' } as never)
   await newPrompt($, 't2')
   await edit($, 'C:\\work\\src\\Card.vue', 'agent-1')
-  expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'z', agentId: 'agent-1' } as never))).toEqual([])
+  expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'z', agentId: 'agent-1' } as never))).toEqual([DESIGN_CHECK_NOTE])
+  await $.tool.call({ tool: 'Skill', skill: 'muka:design', agentId: 'agent-1' } as never)
+  await newPrompt($, 't3')
+  await edit($, 'C:\\work\\src\\Card.vue', 'agent-1')
+  expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'w', agentId: 'agent-1' } as never))).toEqual([])
   // Off: no check at all.
   await muka($, 'mode design off')
   await start($)
   await edit($, 'C:\\work\\src\\Other.tsx')
   expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'q' } as never))).toEqual([])
+  // A Skill call while the mode was off only read the stub: it does not count once the mode is on.
+  await $.tool.call({ tool: 'Skill', skill: 'muka:design' } as never)
+  await muka($, 'mode design on')
+  await edit($, 'C:\\work\\src\\Other.tsx')
+  expect(ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'r' } as never))).toEqual([DESIGN_CHECK_NOTE])
 })
 
 test('skill.prompt: a Muka mode skill reads as an off stub while its mode is off, and as itself when on', async ($, on) => {
