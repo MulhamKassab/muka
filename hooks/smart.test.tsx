@@ -36,6 +36,19 @@ test('waste catchers: a re-read of an unchanged file, a retry loop, a huge resul
   const big = 'x'.repeat(WASTE_BIG + 1)
   expect(wasteCheck(st, call({ tool: 'Bash', args: { command: 'cat log.txt' }, text: big })).map(h => h.kind)).toEqual(['big'])
   expect(wasteCheck(st, call({ tool: 'Agent', args: { prompt: 'p' }, text: big }))).toEqual([])
+  // The advice fits the tool: files and commands can be searched or cut; a connector, a page or a web result can only be asked for less.
+  const FILE_ADVICE = 'Next time search (Grep), read a line range (offset/limit), or trim the output (head, tail, a filter) instead of taking it whole.'
+  expect(wasteCheck(st, call({ tool: 'Bash', args: { command: 'cat other.txt' }, text: big }))[0]!.nudge).toContain(FILE_ADVICE)
+  expect(wasteCheck(st, call({ tool: 'Read', args: { file_path: 'C:\\work\\big.ts' }, text: big }))[0]!.nudge).toContain(FILE_ADVICE)
+  for (const tool of ['mcp__claude-in-chrome__get_page_text', 'mcp__server__list_things', 'WebFetch', 'WebSearch']) {
+    const hit = wasteCheck(st, call({ tool, args: {}, text: big }))
+    expect(hit.map(h => h.kind)).toEqual(['big'])
+    expect(hit[0]!.nudge).toContain(`that ${tool} result was about`)
+    expect(hit[0]!.nudge).toContain('Next time ask for less')
+    expect(hit[0]!.nudge).not.toContain('Grep')
+  }
+  // A skill's text cannot be cut: no nudge.
+  expect(wasteCheck(st, call({ tool: 'Skill', args: { skill: 'x' }, text: big }))).toEqual([])
 })
 
 test('the context nudge comes once per climb past 70% (and the context rule once at 50%)', () => {

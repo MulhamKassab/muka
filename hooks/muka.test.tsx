@@ -189,3 +189,40 @@ test('setup takes back the Haiku helper default an earlier Muka setup put in, an
   expect(mergeMukaSettings({ env: { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' } }, {})).toEqual({})
   expect(mergeMukaSettings({ env: { CLAUDE_CODE_SUBAGENT_MODEL: 'opus' } }, {})).toEqual({ env: { CLAUDE_CODE_SUBAGENT_MODEL: 'opus' } })
 })
+
+test('a stale setup is told: installed files that differ from what Muka ships show in /muka status and once in Alerts; /muka setup clears it; nothing installed, nothing said', async ($, on) => {
+  const files = new Map<string, string>([
+    [`${HOME}/agents/builder.md`, 'my old builder'],
+    [`${HOME}/skills/verify/SKILL.md`, '---\nname: verify\n---\nprove it ran'],
+  ])
+  engine(on, files)
+  const begin = () => $.session.start({ cwd: 'C:\\work', surface: 'terminal', isInteractive: true } as never)
+  const status = async () => (await $.command.run({ command: 'muka', args: 'status' } as never)).text
+  await begin()
+  // The builder differs, Explore and the status line were never installed, the verify skill is current.
+  expect(await status()).toContain('- Setup is out of date: agent: builder, agent: Explore, status line script. Run /muka setup to update')
+  // A reload runs session.start again: still one line in Alerts.
+  await begin()
+  const pane = { plugin: 'muka', component: 'Pane', requestId: 'muka', props: { title: 'Muka', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
+  const ui = await $.ui.mount({ ...pane, surface: 'terminal' })
+  await ui.press({ key: 'tab-notes' })
+  expect(await ui.findAll({ type: 'Text', text: /setup is out of date: agent: builder, agent: Explore, status line script/ })).toHaveLength(1)
+  await ui.unmount()
+  // /muka setup updates them, and the line goes.
+  await $.command.run({ command: 'muka', args: 'setup' } as never)
+  expect(await status()).not.toContain('Setup is out of date')
+  // A file edited after setup shows again at the next start.
+  files.set(`${HOME}/agents/builder.md`, 'my own builder')
+  await begin()
+  expect(await status()).toContain('- Setup is out of date: agent: builder. Run /muka setup to update')
+  // Undo puts the old files back: told at once.
+  await $.command.run({ command: 'muka', args: 'setup' } as never)
+  await $.command.run({ command: 'muka', args: 'setup undo' } as never)
+  expect(await status()).toContain('- Setup is out of date: agent: builder')
+})
+
+test('no setup, no warning: with none of setup\'s files installed, /muka status says nothing about it', async ($, on) => {
+  engine(on, new Map<string, string>([[`${HOME}/skills/muka-helpers/SKILL.md`, 'my old helpers skill']]))
+  await $.session.start({ cwd: 'C:\\work', surface: 'terminal', isInteractive: true } as never)
+  expect((await $.command.run({ command: 'muka', args: 'status' } as never)).text).not.toContain('Setup is out of date')
+})
