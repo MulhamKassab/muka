@@ -49,6 +49,12 @@ export type SubAgent = {
   effort?: string
   /** While the models rule is on: whether its starter named a model (false: it runs on its default). */
   picked?: boolean
+  /** When it last handed its report back (the hand-back tool); cleared when a message from its starter wakes it. */
+  reportedAt?: number
+  /** Times it was resumed after resting (a message, or its own background work ending). */
+  wakes?: number
+  /** Wakes the wake guard skipped: its own leftover background work, after its report. */
+  wakesSkipped?: number
 }
 
 export type MainInfo = {

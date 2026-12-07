@@ -2512,7 +2512,7 @@ export const agentConsole = (list: SubAgent[], now: number, x: number, y: number
           : a.status === 'failed'
             ? { t: `✗ failed · ${steps}`, hue: H.red }
             : { t: `■ stopped · ${steps}`, hue: H.amber }
-    const tip = `${a.type} · ${a.model}${a.picked === false ? ' (its default: no model named)' : ''}${a.effort ? ` · ${a.effort}` : ''} · ${a.status}${isStuck ? ' (stuck)' : ''}\n${a.description}\n${steps} · ${duration((a.endedAt ?? now) - a.startedAt)}${costText ? ` · ${costText}` : ''}`
+    const tip = `${a.type} · ${a.model}${a.picked === false ? ' (its default: no model named)' : ''}${a.effort ? ` · ${a.effort}` : ''} · ${a.status}${isStuck ? ' (stuck)' : ''}${a.wakes ? ` · woken ${a.wakes}×` : ''}${a.wakesSkipped ? ` · ${a.wakesSkipped} wake${a.wakesSkipped === 1 ? '' : 's'} skipped` : ''}\n${a.description}\n${steps} · ${duration((a.endedAt ?? now) - a.startedAt)}${costText ? ` · ${costText}` : ''}`
     parts.push(`<g class="row"><title>${xml(tip)}</title>`)
     if (live) parts.push(`<rect x="${rx}" y="${ry}" width="${rw}" height="${RH - 4}" rx="6" fill="${H.cyan}" fill-opacity=".06" stroke="${H.cyan}" stroke-opacity=".35"/>`)
     // The ID tile, numbered as the blip on the radar.
@@ -3221,6 +3221,9 @@ export type LiveStatus = {
     startedAt: number
     endedAt?: number
     stepCount: number
+    /** Times it was resumed after resting, and wakes the wake guard skipped. */
+    wakes?: number
+    wakesSkipped?: number
     current?: LiveStep
   }[]
   activity: { at: number; agent: string; tool: string; label: string; outcome?: 'denied' | 'error' }[]
@@ -3283,6 +3286,8 @@ export const liveStatus = (input: {
       startedAt: a.startedAt,
       ...(a.endedAt !== undefined ? { endedAt: a.endedAt } : {}),
       stepCount: a.stepCount,
+      ...(a.wakes ? { wakes: a.wakes } : {}),
+      ...(a.wakesSkipped ? { wakesSkipped: a.wakesSkipped } : {}),
       ...(a.steps.length > 0 ? { current: step(a.steps[a.steps.length - 1]) } : {}),
     })),
     activity: feed.slice(-30).map(s => ({ at: s.at, agent: clip(s.agent, 60), tool: clip(s.tool, 80), label: clip(redactSecrets(s.label), LIVE_LABEL), ...(s.outcome ? { outcome: s.outcome } : {}) })),
@@ -4776,6 +4781,37 @@ const tellStarter = async ($: EngineInterface, parentId: string | undefined, sta
 let skillCalls = 0
 let spawning = 0
 
+// ---------------------------------------------------------------------------
+// Wakes: a helper that rests can be resumed, by a message from its starter or
+// by its own background work ending (a command, a timer, a monitor). The
+// engine raises agent.spawn for a resume too, with `resume.agentId`: it is the
+// same helper going on, never a new one.
+
+/** The effort each Agent call asked for, by its tool call id (the spawn event does not carry it). */
+const effortAsked = new Map<string, string>()
+/** When a helper was last sent a message by its starter (SendMessage), by the address used. */
+const messagedAt = new Map<string, number>()
+/** A message counts as the cause of a wake for this long. */
+const WAKE_MESSAGE_MS = 5 * 60_000
+/** The wake guard: a helper that has reported is not woken again by its own leftover background work. */
+let wakeGuardOn = true
+/** Helpers whose skipped wake Main has been told of (once each). */
+const wakeNoted = new Set<string>()
+
+/** A resume raised by the helper's own background work ending, not by a message from its starter. */
+export const isTaskWake = (prompt: unknown): boolean => typeof prompt === 'string' && prompt.includes('<task-notification>')
+
+/** What the engine logs for a wake the guard skipped. */
+export const WAKE_DENY = 'Muka wake guard: this helper has already reported, so background work it left running does not wake it again (/muka wakes off allows it).'
+
+/** The wake guard's note to Main, once per helper. */
+export const wakeNote = (type: string): string =>
+  `Muka: ${type} left a background command, timer or monitor running when it reported, and was not woken for the late result. If its report depended on that result, check it yourself. Tell helpers to wait for or stop their background work before they report.`
+
+/** Whether the starter messaged this helper recently enough to be why it wakes. */
+const wasMessaged = (id: string, name: unknown, now: number): boolean =>
+  [id, name].some(k => typeof k === 'string' && k !== '' && now - (messagedAt.get(k) ?? Number.NEGATIVE_INFINITY) < WAKE_MESSAGE_MS)
+
 /** A Skill call names a mode's skill (`muka:<id>`): the mode it loads, or undefined. A bare `<id>` is someone else's skill. */
 export const modeOfSkill = (skill: unknown): string | undefined => {
   if (typeof skill !== 'string') return undefined
@@ -5028,6 +5064,7 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
     `- Modes: ${modesOn.length ? MODES.filter(m => modesOn.includes(m.id)).map(m => `${m.icon} ${m.title}`).join(', ') : 'none on'} (/muka modes, /muka mode <id> on|off)`,
     `- Delete guard: ${isGuardOn ? 'on' : 'off'} (/muka guard on, /muka guard off)`,
     `- Pings: ${pingsOn ? 'on' : 'off'} (/muka ping on, /muka ping off)`,
+    `- Wake guard: ${wakeGuardOn ? 'on' : 'off'} (/muka wakes on, /muka wakes off: a helper that has reported is not woken by work it left running)`,
     `- Motion: ${motionOn ? 'on' : 'off'} (/muka motion on, /muka motion off)`,
     `- Waste nudges: ${nudgesOn ? 'on' : 'off'} (/muka nudges on, /muka nudges off)`,
     `- Model guard: ${modelGuardOn ? 'on' : 'off'} (/muka models on, /muka models off)`,
@@ -5378,6 +5415,18 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
         : 'Muka pings off.',
     }
   }
+  if (words[0] === 'wakes' || words[0] === 'wake') {
+    if (words[1] !== undefined && words[1] !== 'on' && words[1] !== 'off') {
+      return { text: `Muka wake guard is ${wakeGuardOn ? 'on' : 'off'}. Use /muka wakes on or /muka wakes off.` }
+    }
+    wakeGuardOn = words[1] === 'on' ? true : words[1] === 'off' ? false : !wakeGuardOn
+    await $.store.set('wakeGuard', wakeGuardOn)
+    return {
+      text: wakeGuardOn
+        ? 'Muka wake guard on: a helper that has reported is not woken again by a command, timer or monitor it left running. A message from its starter still wakes it.'
+        : 'Muka wake guard off: a helper is woken by anything it left running, even after its report.',
+    }
+  }
   if (words[0] === 'live') {
     if (words[1] !== undefined && words[1] !== 'on' && words[1] !== 'off') {
       return { text: `Muka phone status file is ${liveOn ? 'on' : 'off'}. Use /muka live on or /muka live off.` }
@@ -5612,6 +5661,7 @@ export const register: Register = on => {
     isGuardOn = (await $.store.get('guard')) === true
     pingsOn = (await $.store.get('pings')) !== false
     liveOn = (await $.store.get('live').catch(() => undefined)) !== false
+    wakeGuardOn = (await $.store.get('wakeGuard').catch(() => undefined)) !== false
     motionOn = (await $.store.get('motion')) !== false
     nudgesOn = (await $.store.get('nudges')) !== false
     modelGuardOn = (await $.store.get('models')) === true
@@ -5780,6 +5830,73 @@ ${largeText(rulesOff)}`)
   // Observe every subagent start. The one change: with the model guard on, a
   // helper that asked for a model the rules don't allow runs on the right one.
   on('agent.spawn', async ($, e, next) => {
+    // A resume is the same helper going on: its record is kept, and nothing
+    // that assumes a new helper runs (caps, counts, notes, the brief, the model
+    // guard). The one decision: with the wake guard on, a helper that has
+    // reported is not woken by background work it left running.
+    const resumeId = (e as { resume?: { agentId?: unknown } }).resume?.agentId
+    if (typeof resumeId === 'string' && resumeId !== '') {
+      let skip = false
+      let byTask = false
+      try {
+        const known = (await read($, agents)).find(a => a.id === resumeId)
+        byTask = isTaskWake(e.prompt)
+        if (wakeGuardOn && known && known.status !== 'running' && known.reportedAt !== undefined && byTask && !wasMessaged(resumeId, e.name, Date.now())) {
+          skip = true
+          await update($, agents, l => l.map(a => (a.id === resumeId ? { ...a, wakesSkipped: (a.wakesSkipped ?? 0) + 1 } : a)))
+          if (!wakeNoted.has(resumeId)) {
+            wakeNoted.add(resumeId)
+            wasteState.pendingMain.push(wakeNote(known.type))
+            await addNotice($, 'waste', known.type, 'background work it left running tried to wake it after its report: not woken (/muka wakes off allows it)')
+          }
+        }
+      } catch {
+        // A slip here lets the wake through.
+        skip = false
+      }
+      if (skip) return { deny: WAKE_DENY }
+      spawning += 1
+      let woken: Awaited<ReturnType<typeof next>>
+      try {
+        woken = await next(e)
+      } finally {
+        spawning -= 1
+      }
+      try {
+        const id = woken.agentId
+        if (id) {
+          await update($, agents, l =>
+            l.some(a => a.id === id)
+              ? l.map(a =>
+                  a.id === id
+                    ? { ...a, status: 'running' as const, endedAt: undefined, wakes: (a.wakes ?? 0) + 1, ...(byTask ? {} : { reportedAt: undefined }) }
+                    : a,
+                )
+              : // Its record went with an earlier prompt: listed again, as woken.
+                [
+                  ...l,
+                  {
+                    id,
+                    parentId: e.parentAgentId,
+                    type: clean(e.subagentType) || 'agent',
+                    description: clean(e.description),
+                    model: shortModel(woken.model),
+                    status: 'running' as const,
+                    startedAt: Date.now(),
+                    steps: [],
+                    stepCount: 0,
+                    wakes: 1,
+                  },
+                ].slice(-50),
+          )
+          await refreshStatus($)
+          void writeLive($, false).catch(() => undefined)
+        }
+      } catch {
+        // Recording is best effort; the wake's own result goes back untouched.
+      }
+      return woken
+    }
     let guarded: string | undefined
     let call = e
     let softCap: CapHit | undefined
@@ -5853,9 +5970,22 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           steps: [],
           stepCount: 0,
         }
-        // The effort it was given, when the spawn carries one.
-        const effort = (call as { effort?: unknown }).effort ?? (e as { effort?: unknown }).effort
+        // The effort it was given: the Agent call's own input says (kept by its tool call id), or the spawn when it carries one.
+        const effort = (call as { effort?: unknown }).effort ?? (e as { effort?: unknown }).effort ?? (e.tool_use_id ? effortAsked.get(e.tool_use_id) : undefined)
+        if (e.tool_use_id) effortAsked.delete(e.tool_use_id)
         if ((typeof effort === 'string' && effort.trim()) || typeof effort === 'number') agent.effort = clean(String(effort))
+        // An id already listed (a restart the engine did not mark as a resume): the same helper, its history kept.
+        const prior = (await read($, agents)).find(a => a.id === agent.id)
+        if (prior) {
+          Object.assign(agent, {
+            startedAt: prior.startedAt,
+            steps: prior.steps,
+            stepCount: prior.stepCount,
+            usage: prior.usage,
+            effort: agent.effort ?? prior.effort,
+            wakes: (prior.wakes ?? 0) + 1,
+          })
+        }
         if (guarded) promptStats.guarded += 1
         if (guarded) await addNotice($, 'waste', agent.type, `asked for ${guarded}, ran on ${call.model} (the rules' model for ${agent.type})`)
         await recordUse($, `agent:${e.subagentType}`).catch(() => undefined)
@@ -5950,6 +6080,20 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     } catch {
       // Recording is best effort; the call goes on untouched.
     }
+    // What the spawn inside this call cannot see: the effort the Agent call asked for, and a message that will wake a helper.
+    try {
+      if ((e.tool === 'Agent' || e.tool === 'Task') && e.tool_use_id) {
+        const asked = typeof args.effort === 'number' ? String(args.effort) : typeof args.effort === 'string' ? args.effort.trim() : ''
+        if (asked) effortAsked.set(e.tool_use_id, asked)
+        if (effortAsked.size > 200) effortAsked.delete(effortAsked.keys().next().value as string)
+      }
+      if (e.tool === 'SendMessage' && typeof args.to === 'string' && args.to !== '') {
+        messagedAt.set(args.to, Date.now())
+        if (messagedAt.size > 200) messagedAt.delete(messagedAt.keys().next().value as string)
+      }
+    } catch {
+      // Best effort.
+    }
     // A skill the Skill tool loads is expanded inside this call: it is the caller's, counted below.
     const isSkillCall = e.tool === 'Skill'
     if (isSkillCall) skillCalls += 1
@@ -5958,6 +6102,16 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       ran = await next(e)
     } finally {
       if (isSkillCall) skillCalls -= 1
+    }
+    // A helper handed its report back: from here its own leftover background work has nothing new to wake it for.
+    try {
+      if (e.tool === 'SubagentHandback' && e.agentId !== undefined && ran.deny === undefined && ran.isError !== true) {
+        const id = e.agentId
+        const at = Date.now()
+        await update($, agents, l => l.map(a => (a.id === id ? { ...a, reportedAt: at } : a)))
+      }
+    } catch {
+      // Best effort.
     }
     // For /muka audit: one more use of this tool server or plugin skill.
     try {
