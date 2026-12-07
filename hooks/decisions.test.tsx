@@ -57,7 +57,7 @@ const engine = (on: On, store: Record<string, unknown> = { modesOn: ['architectu
   const stored: Record<string, unknown> = { ...store }
   const norm = (p: unknown) => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
   const paths = Object.keys(FILES).map(norm)
-  mock.env(on, {})
+  mock.env(on, { USERPROFILE: 'D:\\apps' })
   // A real date: "due" compares a record's date with the clock.
   mock.clock(on, { now: Date.UTC(2026, 11, 7) })
   on('store.get', (_, e) => ({ value: stored[e.key] }) as never)
@@ -156,6 +156,10 @@ test('a record is read from the lines the skill writes, from a heading-and-value
   expect(d.title).toBe('notes')
   expect(d.id).toBe('')
   expect(d.status).toBe('')
+  // What a record says is shown on one clean line.
+  const e = parseDecision('0009-x.md', '# 0009: A title\u001b[31m in red\n\n- Status: accepted\u0007\n')
+  expect(e.title).toBe('A title in red')
+  expect(e.status).toBe('accepted')
 })
 
 test('due needs a Revisit by date that has passed and a status still in force', () => {
@@ -285,6 +289,15 @@ test('a structural change with no record read or written: an alert at the end of
   await $.tool.call({ tool: 'Bash', command: 'npx prisma migrate dev --name add_age' } as never)
   await finish($, 't3')
   expect(about(ctxOf(await $.prompt.submit({ text: 'ok' } as never)))).toEqual([noRecordNote([{ label: 'a migration command', kind: '' }], undefined)])
+  // So is a table change sent through a database connector; a query that only reads is not one.
+  await $.turn.start({ turnId: 't4', text: 'look' } as never)
+  await $.tool.call({ tool: 'mcp__neon__run_sql', sql: 'select count(*) from users' } as never)
+  await finish($, 't4')
+  expect(about(ctxOf(await $.prompt.submit({ text: 'ok' } as never)))).toEqual([])
+  await $.turn.start({ turnId: 't5', text: 'add the column' } as never)
+  await $.tool.call({ tool: 'mcp__neon__run_sql', sql: 'ALTER TABLE users ADD COLUMN age int' } as never)
+  await finish($, 't5')
+  expect(about(ctxOf(await $.prompt.submit({ text: 'ok' } as never)))).toEqual([noRecordNote([{ label: 'a table change', kind: '' }], undefined)])
 })
 
 test('no note when a record of that project was read or written in this chat, or the change was not structural', async ($, on) => {
@@ -329,6 +342,9 @@ test('/muka decisions: names where it looked, takes a folder, and lists the proj
   expect(shop).toMatch(/a record with no "Revisit by" date is never reported as due/)
   const plain = String((await muka($, 'decisions D:\\apps\\plain')).text)
   expect(plain).toMatch(/plain: no decision records\. Looked in D:\/apps\/plain for docs\/decisions, docs\/adr/)
+  // A folder as it is typed: ~ is the home folder, a bare name is inside the chat's folder.
+  expect(String((await muka($, 'decisions ~/shop')).text)).toMatch(/shop · D:\/apps\/shop\/docs\/decisions · 4 on record, 1 due/)
+  expect(String((await muka($, 'decisions sub')).text)).toMatch(/sub: no decision records\. Looked in C:\/work\/sub for/)
   // A project touched in this chat is listed with no folder named.
   await read($, 'D:\\apps\\shop\\src\\app.ts')
   expect(String((await muka($, 'decisions')).text)).toMatch(/shop · D:\/apps\/shop\/docs\/decisions · 4 on record, 1 due/)

@@ -5122,7 +5122,7 @@ export const isDecisionPath = (path: string): boolean => DECISION_PATH.test(slas
 const fieldOf = (text: string, name: string): string => {
   const line = new RegExp('^[ \\t]*(?:[-*][ \\t]+)?\\**[ \\t]*' + name + '[ \\t]*\\**[ \\t]*:[ \\t]*\\**[ \\t]*(.+?)[ \\t]*$', 'im').exec(text)
   const head = line ? null : new RegExp('^#{1,6}[ \\t]*' + name + '[ \\t]*\\n+[ \\t]*(?:[-*][ \\t]+)?(.+?)[ \\t]*$', 'im').exec(text)
-  return clip(((line ?? head)?.[1] ?? '').replace(/\*\*/g, '').trim(), 160)
+  return clip(clean(((line ?? head)?.[1] ?? '').replace(/\*\*/g, '')), 160)
 }
 
 /** A record's file read into its parts. A file with nothing readable is still a record, listed by its name. */
@@ -5138,7 +5138,7 @@ export const parseDecision = (file: string, raw: string): Decision => {
   return {
     file,
     id: fileNo ?? numbered?.[1] ?? '',
-    title: clip((numbered?.[2] ?? heading ?? stem.replace(/^\d+[-_. ]*/, '').replace(/[-_]+/g, ' ')).trim() || stem, 90),
+    title: clip(clean(numbered?.[2] ?? heading ?? stem.replace(/^\d+[-_. ]*/, '').replace(/[-_]+/g, ' ')) || clean(stem), 90),
     status: fieldOf(text, 'Status'),
     reversibility: fieldOf(text, 'Reversibility').toLowerCase(),
     revisitWhen: fieldOf(text, 'Revisit[ \\t]+when'),
@@ -5365,7 +5365,12 @@ const decisionLine = (d: Decision, now: number): string =>
 const decisionsCommand = async ($: EngineInterface, arg: string): Promise<string> => {
   const roots = new Map<string, string>()
   if (arg) {
-    const start = slash(arg)
+    // A folder as you would type it: ~ is your home folder, a bare name is inside the chat's folder.
+    let start = slash(arg)
+    if (/^~(?=\/|$)/.test(start)) {
+      const home = await homeDir($)
+      if (home) start = home + start.slice(1)
+    } else if (!/^(?:[a-zA-Z]:|\/)/.test(start) && projectRoot) start = slash(projectRoot) + '/' + start
     const root = (await rootOf($, start)) ?? start
     roots.set(root.toLowerCase(), root)
   } else {
