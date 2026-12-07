@@ -1398,6 +1398,7 @@ export const agentIcon = (type: string): string => {
   if (t.includes('builder')) return '🔨'
   if (t.includes('checker')) return '✓'
   if (t.includes('reviewer')) return '👀'
+  if (t.includes('researcher')) return '📚'
   if (t === 'plan' || t.includes('plan')) return '🗺'
   if (t.includes('fetch') || t.includes('web')) return '🌐'
   if (t.includes('guide')) return '📘'
@@ -4827,11 +4828,11 @@ export const LONG_REPORT = 8_000
 /** A brief that says outright that no files are involved has named its files: none. */
 const SAYS_NO_FILES = /\bfiles?\s*:\s*none\b|\bno files?\b|\b(?:do not|don't|never|without)\b[^.\n]{0,40}\bany files?\b/i
 
-/** Whether a helper's brief is too thin for what it is asked to do: code-writing helpers need 200+ characters and a file-like token (or the plain statement that there are no files); an Explore, 100+ characters. */
+/** Whether a helper's brief is too thin for what it is asked to do: code-writing helpers need 200+ characters and a file-like token (or the plain statement that there are no files); an Explore or a researcher, 100+ characters. */
 export const isThinBrief = (type: string, prompt: string): boolean => {
   const p = prompt.trim()
   if (type === 'fork') return false
-  if (type === 'Explore') return p.length < 100
+  if (type === 'Explore' || type === 'researcher') return p.length < 100
   if (READERS.has(type)) return false
   return p.length < 200 || !(/[\\/]|\b[\w-]+\.[A-Za-z][A-Za-z0-9]{1,5}\b/.test(p) || SAYS_NO_FILES.test(p))
 }
@@ -5114,8 +5115,8 @@ export const guardModel = (type: string, model: string | undefined): 'haiku' | '
   return undefined
 }
 
-/** Helper types that only read or review: they never start helpers of their own. */
-const READERS = new Set(['Explore', 'reviewer', 'checker', 'Plan', 'claude-code-guide', 'statusline-setup', 'web-fetch'])
+/** Helper types that only read or review (the researcher also writes its one findings file): they never start helpers of their own. */
+const READERS = new Set(['Explore', 'researcher', 'reviewer', 'checker', 'Plan', 'claude-code-guide', 'statusline-setup', 'web-fetch'])
 
 /** How deep an agent sits: 0 for the master, 1 for a helper it started, 2 for a sub-helper. */
 export const levelOf = (list: SubAgent[], parentId: string | undefined): number => {

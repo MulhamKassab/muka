@@ -44,6 +44,7 @@ test('the now banner says what is happening and for how long, and flags a stuck 
   expect(stuckAgents([{ ...slow, status: 'done' }], now)).toEqual([])
   expect(agentIcon('builder')).toBe('🔨')
   expect(agentIcon('checker')).toBe('✓')
+  expect(agentIcon('researcher')).toBe('📚')
   expect(agentIcon('something-else')).toBe('🤖')
 })
 
