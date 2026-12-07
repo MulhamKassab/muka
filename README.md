@@ -57,6 +57,7 @@ To remove what setup installed, type `/muka setup undo`; `/muka all off` switche
 | `/muka rules` | Each rule, on or off, and how often its check fired this session |
 | `/muka rule <id> on` / `/muka rule <id> off` | Switch one rule (`/muka rule all off` for every one) |
 | `/muka modes` | Each mode, on or off, and its skill |
+| `/muka decisions` / `/muka decisions <folder>` | The decision records of the projects this chat has touched (or of the folder you name): status, how hard to undo, when to look again, and which are due |
 | `/muka mode <id> on` / `/muka mode <id> off` | Switch one mode: `design`, `architecture` or `analysis` (`/muka mode all off` for every one; `/muka design on` and the like are shortcuts) |
 | `/muka all on` / `/muka all off` | Panel and rules together |
 | `/muka setup` / `/muka setup undo` | Install, or put back, the agents, the verify skill, status line and settings |
@@ -154,7 +155,7 @@ A mode is a skill pack you switch on for the kind of work in front of you and of
 | Id | Mode | Skill | What it makes Claude do |
 |---|---|---|---|
 | `design` | 🎨 Design | `muka:design` | Before designing, building or changing an interface: read the project's own design system first, design the states before the polish, keep motion to a small budget, and look at the result in the browser or a screenshot at phone and desktop widths |
-| `architecture` | 🏛 Architecture | `muka:architecture` | Before deciding how a system or feature is structured: read what exists, state the forces, compare at least two options, say how it fails, and write the decision down |
+| `architecture` | 🏛 Architecture | `muka:architecture` | Before deciding how a system or feature is structured: size the decision by how hard it is to undo, read what exists, state the forces, compare at least two options, say how it fails, and write a costly or one-way decision down as a record |
 | `analysis` | 🔎 Analysis | `muka:analysis` | Before proposing or building: analyse the need or the existing system (actors, today's flow, data, rules, requirements, open questions), with evidence |
 
 Switch one with `/muka mode design on` (or `/muka design on`), the Modes row on the Bridge, the Modes group in the ☰ Menu, or the checkboxes on the 🧠 Rules tab, which now lists the rules and the modes together. `/muka modes` prints the list.
@@ -164,12 +165,28 @@ While a mode is on:
 - **A short note** rides the first prompt of each conversation (and again after a compaction) telling Claude to load the mode's skill before that kind of work. Switching a mode on in the middle of a chat sends the note at once; switching it off sends one line saying so, if this chat had been told it was on. The note travels with the prompt, not in the rules block, so the prompt cache is not disturbed.
 - **Helpers hear it too:** every helper that writes code gets one line per active mode with its brief.
 - **Design is checked:** an interface file (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.html`, `.css`, `.scss`, `.sass`, `.less`, `.astro`) edited by an agent that has not loaded `muka:design` brings one note per prompt, an Alerts line, and a count in `/muka modes`.
+- **Architecture keeps a decision log:** see [The decision log](#the-decision-log) below.
 
 While a mode is off, nothing is sent, and if Claude loads the skill anyway it gets one line saying the mode is off instead of the skill's text.
 
 The skills ship inside the plugin (`skills/design`, `skills/architecture`, `skills/analysis`), so they are there whenever Muka is enabled and need no `/muka setup`. They are plain text: no hooks, no scripts, no network steps.
 
 **Where the design skill comes from.** It was written from scratch for Muka on 30 November 2026. Before writing it, the ideas in six public design skills were studied: [Taste Skill](https://github.com/Leonxlnx/taste-skill), [Emil Kowalski's design engineering skill](https://github.com/emilkowalski/skills), [Vercel's web interface guidelines](https://github.com/vercel-labs/web-interface-guidelines), [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill), [Anti UI Slop](https://github.com/uizze/uizze) and [ThinkUI](https://github.com/Dionisselami/thinkui). Ideas and plain numbers (a contrast ratio, a target size) were kept; none of their wording, hooks, scripts, data files or paid services is included. The text was compared word by word with the skill files read from those six projects (about 123,000 words): it shares no run of six or more words with any of them. That is a check for copied wording, not a legal opinion. The architecture, analysis, helpers and verify skills are Muka's own and draw on no outside skill.
+
+### The decision log
+
+With Architecture mode on, a decision is sized by how hard it is to undo. An easy one gets a sentence in the reply. A costly or one-way one (a data model, a migration, the host, sign-in, money, personal data) gets a record: one short markdown file in the project's own `docs/decisions` folder, named `0004-short-title.md`, with `Date`, `Status`, `Reversibility`, `Revisit when` and an optional `Revisit by` date. A project that already keeps records in `docs/adr`, `docs/adrs`, `doc/adr`, `docs/architecture/decisions`, `adr` or `decisions` keeps its folder.
+
+Muka reads those files and never writes, renames or deletes one:
+
+- **Which project:** the nearest folder above a touched file that holds `.git`, so it works when the chat's folder is not the project.
+- **The log line:** the first time a chat reads or edits a file of a project that keeps records, Claude gets one line: how many there are, where, and which are due. Once per project per chat, and again after a compaction.
+- **Due** means the record's `Revisit by` date has passed and its status is still in force. A record with no date is never reported as due; its "Revisit when" signal is listed, not judged.
+- **A structural change with no record:** when a prompt changes a data-model, migration, hosting, infrastructure or build-config file, or runs a migration command or a table change, and no record of that project was read or written in this chat, the end of the turn brings a toast and an Alerts line, and the next prompt carries a short note asking for the record (or one line saying it is easy to undo). Once per file per chat.
+- **Review:** the `reviewer` agent checks the diff against the records that cover the changed area, and Muka adds the records' folder to a reviewer's or checker's brief.
+- **`/muka decisions`** lists the records of every project this chat has touched; `/muka decisions <folder>` lists any project's. It works with the mode off.
+
+Not seen: a structural change made where Muka cannot see it (a setting in a host's dashboard, a tool that is neither a file edit, a shell command nor a database call). At most the 60 newest records of a folder are read, and none larger than 64 KB.
 
 ## Caching
 

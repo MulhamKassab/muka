@@ -5094,6 +5094,313 @@ const checkModes = async ($: EngineInterface, agentId: string | undefined, who: 
 }
 
 // ---------------------------------------------------------------------------
+// Decision log (Architecture mode): the project's decision records, read from
+// its own docs folder. Muka only reads them; the model writes them through the
+// architecture skill. See docs/decisions/0001 in Muka's repository.
+
+/** One decision record, as far as its file could be read. */
+export type Decision = { file: string; id: string; title: string; status: string; reversibility: string; revisitWhen: string; revisitBy?: string; date?: string }
+
+/** The folders a project may keep its records in; the first that holds one wins. */
+export const DECISION_DIRS = ['docs/decisions', 'docs/adr', 'docs/adrs', 'doc/adr', 'docs/architecture/decisions', 'adr', 'decisions']
+const DECISION_PATH = /(?:^|\/)(?:docs\/decisions|docs\/adrs?|doc\/adr|docs\/architecture\/decisions|adr|decisions)\/[^/]+\.md$/i
+/** At most this many records are read (the newest by name), and none larger than this. */
+const DECISIONS_KEPT = 60
+const DECISION_BYTES = 64_000
+
+const slash = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
+const dirOf = (p: string): string => {
+  const t = slash(p)
+  const i = t.lastIndexOf('/')
+  return i > 0 ? t.slice(0, i) : t
+}
+
+/** A file inside a decisions folder. */
+export const isDecisionPath = (path: string): boolean => DECISION_PATH.test(slash(path))
+
+/** A named line ("- Status: accepted", "**Status:** accepted") or a heading with its value on the next line; '' when absent. */
+const fieldOf = (text: string, name: string): string => {
+  const line = new RegExp('^[ \\t]*(?:[-*][ \\t]+)?\\**[ \\t]*' + name + '[ \\t]*\\**[ \\t]*:[ \\t]*\\**[ \\t]*(.+?)[ \\t]*$', 'im').exec(text)
+  const head = line ? null : new RegExp('^#{1,6}[ \\t]*' + name + '[ \\t]*\\n+[ \\t]*(?:[-*][ \\t]+)?(.+?)[ \\t]*$', 'im').exec(text)
+  return clip(clean(((line ?? head)?.[1] ?? '').replace(/\*\*/g, '')), 160)
+}
+
+/** A record's file read into its parts. A file with nothing readable is still a record, listed by its name. */
+export const parseDecision = (file: string, raw: string): Decision => {
+  const text = raw.slice(0, 6000).replace(/\r\n?/g, '\n')
+  const stem = file.replace(/\.md$/i, '')
+  const heading = /^#[ \t]+(.+?)[ \t]*$/m.exec(text)?.[1]
+  const numbered = heading ? /^(?:ADR[- ]?)?(\d{1,5})[ \t]*[:.\-–—][ \t]*(.+)$/i.exec(heading) : null
+  const fileNo = /^(\d{1,5})(?=[-_. ]|$)/.exec(stem)?.[1]
+  const iso = (v: string): string | undefined => /\b\d{4}-\d{2}-\d{2}\b/.exec(v)?.[0]
+  const revisitBy = iso(fieldOf(text, '(?:Revisit|Review)[ \\t]+by'))
+  const date = iso(fieldOf(text, 'Date'))
+  return {
+    file,
+    id: fileNo ?? numbered?.[1] ?? '',
+    title: clip(clean(numbered?.[2] ?? heading ?? stem.replace(/^\d+[-_. ]*/, '').replace(/[-_]+/g, ' ')) || clean(stem), 90),
+    status: fieldOf(text, 'Status'),
+    reversibility: fieldOf(text, 'Reversibility').toLowerCase(),
+    revisitWhen: fieldOf(text, 'Revisit[ \\t]+when'),
+    ...(revisitBy ? { revisitBy } : {}),
+    ...(date ? { date } : {}),
+  }
+}
+
+const DECISION_OVER = /supersed|replac|deprecat|reject|dropped|withdraw|obsolete|declin/i
+
+/** Due: its "Revisit by" date has passed and it is still in force. A signal in words is never judged. */
+export const decisionDue = (d: Decision, now: number): boolean => {
+  if (!d.revisitBy || DECISION_OVER.test(d.status)) return false
+  const at = Date.parse(d.revisitBy + 'T00:00:00Z')
+  return Number.isFinite(at) && at <= now
+}
+
+/**
+ * A file whose change is a structural one: the kind ('data model', 'migration',
+ * 'hosting', 'infrastructure', 'build config'), or undefined for ordinary code.
+ */
+export const isStructuralPath = (path: string): string | undefined => {
+  const p = slash(path).toLowerCase()
+  if (/\/node_modules\/|\/\.git\//.test(p)) return undefined
+  const name = p.split('/').pop() ?? ''
+  if (/(?:^|\/)migrations?\/[^/]*\.(?:sql|ts|js|py|rb|php|cs|go)$/.test(p) || /(?:^|\/)(?:drizzle|migrate)\/[^/]+\.sql$/.test(p)) return 'migration'
+  if (/^schema\.(?:prisma|sql|ts|js|mjs|py|rb|graphql|gql)$/.test(name) || /\.prisma$/.test(name) || name === 'models.py' || name === 'structure.sql' || /^firestore\.(?:rules|indexes\.json)$/.test(name)) return 'data model'
+  if (/^(?:vercel\.json|netlify\.toml|wrangler\.(?:toml|jsonc?)|fly\.toml|render\.ya?ml|railway\.(?:json|toml)|firebase\.json|app\.ya?ml|procfile|serverless\.(?:ya?ml|ts|js)|amplify\.ya?ml)$/.test(name)) return 'hosting'
+  if (/^dockerfile(?:\..+)?$/.test(name) || /^(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml$/.test(name) || /\.tf$/.test(name) || /(?:^|\/)(?:k8s|kubernetes|helm)\//.test(p)) return 'infrastructure'
+  if (/^(?:next|vite|webpack|rollup|astro|nuxt|svelte|remix|esbuild|tsup)\.config\.[cm]?[jt]s$/.test(name) || /^(?:turbo|nx)\.json$/.test(name) || name === 'tauri.conf.json' || /^electron-builder\.(?:json|ya?ml|js)$/.test(name)) return 'build config'
+  return undefined
+}
+
+const MIGRATION_CMD =
+  /\b(?:prisma\s+(?:migrate\s+(?:dev|deploy|reset|resolve)|db\s+push)|drizzle-kit\s+(?:generate|push|migrate|up|drop)|supabase\s+(?:db\s+(?:push|reset)|migration\s+(?:new|up|repair))|knex\s+migrate:(?:make|latest|up|down|rollback)|sequelize(?:-cli)?\s+db:migrate|typeorm\s+migration:(?:generate|create|run|revert)|alembic\s+(?:revision|upgrade|downgrade)|manage\.py\s+(?:makemigrations|migrate)|(?:rails|rake)\s+db:(?:migrate|rollback|schema:load)|dotnet\s+ef\s+(?:migrations\s+add|database\s+update)|flyway\s+migrate|liquibase\s+update|atlas\s+migrate\s+(?:apply|diff)|wrangler\s+d1\s+migrations\s+(?:create|apply))\b|\b(?:npm|pnpm|yarn|bun)(?:\s+run)?\s+[\w:-]*migrat[\w:-]*/i
+const TABLE_CHANGE = /\b(?:create|alter|drop)\s+(?:or\s+replace\s+)?(?:table|schema|database|type|(?:unique\s+)?index|(?:materialized\s+)?view)\b|\btruncate\s+table\b/i
+const DB_CLIENT = /\b(?:psql|mysql|mariadb|sqlite3|sqlcmd|neonctl|turso|pscale|wrangler\s+d1\s+execute)\b/i
+
+/**
+ * A command that changes structure: a migration tool run from the shell, or a
+ * table change sent to a database (from a shell only through a database
+ * client, so a search for the words is not one).
+ */
+export const structuralCommand = (cmd: string, isShell: boolean): string | undefined => {
+  if (isShell && MIGRATION_CMD.test(cmd)) return 'a migration command'
+  if (TABLE_CHANGE.test(cmd) && (!isShell || DB_CLIENT.test(cmd))) return 'a table change'
+  return undefined
+}
+
+const decisionLabel = (d: Decision): string => clip(d.id ? d.id + ' ' + d.title : d.file, 70)
+
+/** The line a chat gets about a project's decision log, once. */
+export const decisionsNote = (name: string, dir: string, list: Decision[], now: number): string => {
+  const due = list.filter(d => decisionDue(d, now))
+  const dueText =
+    due.length === 0 ? '' : '; ' + due.length + (due.length === 1 ? ' is' : ' are') + ' due for a second look: ' + due.slice(0, 3).map(decisionLabel).join(', ') + (due.length > 3 ? ' and ' + (due.length - 3) + ' more' : '')
+  return 'Muka: ' + name + ' has ' + plural(list.length, 'decision record') + ' in ' + dir + dueText + '. Read the ones your work touches before you change structure: a record stands until a new one replaces it (/muka decisions lists them).'
+}
+
+/** The note for a structural change made with no record read or written in this chat. */
+export const noRecordNote = (items: { label: string; kind: string }[], dir: string | undefined): string => {
+  const files = items.filter(i => i.kind !== '').map(i => i.label + ' (' + i.kind + ')')
+  const cmds = [...new Set(items.filter(i => i.kind === '').map(i => i.label))]
+  const what = [
+    files.length > 0 ? 'changed ' + files.slice(0, 4).join(', ') + (files.length > 4 ? ' and ' + (files.length - 4) + ' more' : '') : '',
+    cmds.length > 0 ? 'ran ' + cmds.join(' and ') : '',
+  ].filter(Boolean).join(' and ')
+  return 'Muka: the last prompt ' + what + ', and no decision record was read or written in this chat. If that is costly or one-way to undo (`muka:architecture`, step 1), write the record now in ' + (dir ?? "the project's docs/decisions folder") + '; if it is easy to undo, or a record already covers it, say so in one line and go on.'
+}
+
+/** The lines a reviewer gets when the projects it reviews keep decision records. */
+export const decisionBrief = (logs: { dir: string; count: number }[]): string =>
+  'Decision records: ' + logs.map(l => l.dir + ' (' + l.count + ' on record)').join(', ') + ". Read the ones that cover the changed area and check the diff against them: a part writing data that another part owns, a boundary crossed, an interface changed against what was decided. Report each as a problem and name the record's file."
+
+type DecisionLog = { root: string; name: string; dir: string | undefined; list: Decision[] }
+
+/** Folder (lower case) to the repository it belongs to; undefined when it is in none. */
+const rootCache = new Map<string, string | undefined>()
+/** The projects this chat has touched while Architecture mode was on. */
+const seenRoots = new Map<string, string>()
+const decisionLogs = new Map<string, DecisionLog>()
+/** Projects whose log line reached this chat (cleared by a compaction). */
+const decisionsSent = new Set<string>()
+/** Projects whose records were read or written in this chat. */
+const decisionTouched = new Set<string>()
+/** This prompt's structural changes, and the ones already told in this chat. */
+const structuralNow = new Map<string, { label: string; kind: string; root?: string }>()
+const recordNoted = new Set<string>()
+
+const resetDecisions = (): void => {
+  rootCache.clear()
+  seenRoots.clear()
+  decisionLogs.clear()
+  decisionsSent.clear()
+  decisionTouched.clear()
+  structuralNow.clear()
+  recordNoted.clear()
+}
+
+/** The repository a folder belongs to: the nearest folder at or above it that holds .git. */
+const rootOf = async ($: EngineInterface, start: string): Promise<string | undefined> => {
+  const walked: string[] = []
+  let dir = slash(start)
+  let found: string | undefined
+  for (let i = 0; i < 14 && dir !== '' && !/^[a-zA-Z]:$/.test(dir) && !/^(~|\$|%)/.test(dir); i++) {
+    const key = dir.toLowerCase()
+    if (rootCache.has(key)) {
+      found = rootCache.get(key)
+      break
+    }
+    walked.push(key)
+    const has = await Promise.resolve()
+      .then(() => $.fs.exists(dir + '/.git'))
+      .catch(() => false)
+    if (has === true) {
+      found = dir
+      break
+    }
+    const at = dir.lastIndexOf('/')
+    if (at <= 0) break
+    dir = dir.slice(0, at)
+  }
+  if (rootCache.size > 2000) rootCache.clear()
+  for (const k of walked) rootCache.set(k, found)
+  return found
+}
+
+/** A project's records, from the first of the usual folders that holds one. */
+const loadDecisions = async ($: EngineInterface, root: string): Promise<DecisionLog> => {
+  const name = baseName(root)
+  for (const dir of DECISION_DIRS) {
+    const entries = await Promise.resolve()
+      .then(() => $.fs.list(root + '/' + dir))
+      .catch(() => undefined)
+    const files = (entries ?? [])
+      .filter(x => x.kind !== 'dir' && /\.md$/i.test(x.name) && !/^(?:readme|index|template|_)/i.test(x.name))
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    if (files.length === 0) continue
+    const list: Decision[] = []
+    for (const f of files.slice(-DECISIONS_KEPT)) {
+      const text =
+        f.size > DECISION_BYTES
+          ? ''
+          : await Promise.resolve()
+              .then(() => $.fs.read(root + '/' + dir + '/' + f.name))
+              .then(v => (typeof v === 'string' ? v : ''))
+              .catch(() => '')
+      list.push(parseDecision(f.name, text))
+    }
+    return { root, name, dir, list }
+  }
+  return { root, name, dir: undefined, list: [] }
+}
+
+const logOf = async ($: EngineInterface, root: string): Promise<DecisionLog> => {
+  const key = root.toLowerCase()
+  const log = decisionLogs.get(key) ?? (await loadDecisions($, root))
+  decisionLogs.set(key, log)
+  return log
+}
+
+/** The log line for a project, the first time this chat meets it; undefined when told already or when it keeps no records. */
+const tellDecisions = async ($: EngineInterface, root: string): Promise<string | undefined> => {
+  const key = root.toLowerCase()
+  seenRoots.set(key, root)
+  if (decisionsSent.has(key)) return undefined
+  decisionsSent.add(key)
+  const log = await logOf($, root)
+  return log.dir && log.list.length > 0 ? decisionsNote(log.name, log.dir, log.list, await clockNow($)) : undefined
+}
+
+/** One finished tool call, with Architecture mode on: which project it touched, its records, and any structural change. */
+const trackDecisions = async ($: EngineInterface, tool: string, args: Record<string, unknown>, path: string | undefined): Promise<void> => {
+  const isEdit = tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit' || tool === 'MultiEdit'
+  if (path && (isEdit || tool === 'Read')) {
+    if (isScratchPath(path)) return
+    const root = await rootOf($, dirOf(path))
+    if (!root) return
+    const key = root.toLowerCase()
+    if (isDecisionPath(path)) {
+      // A record read or written: the log is in hand, so no line about it; a written one is read again when next needed.
+      seenRoots.set(key, root)
+      decisionTouched.add(key)
+      decisionsSent.add(key)
+      if (isEdit) decisionLogs.delete(key)
+      return
+    }
+    const told = await tellDecisions($, root)
+    if (told) wasteState.pendingMain.push(told)
+    const kind = isEdit ? isStructuralPath(path) : undefined
+    if (kind) structuralNow.set(slash(path).toLowerCase(), { label: baseName(path), kind, root })
+    return
+  }
+  const isShell = tool === 'Bash' || tool === 'PowerShell'
+  const cmd = isShell ? str(args.command) : /^mcp__.*(?:sql|query|database|postgres|d1)/i.test(tool) ? (str(args.sql) ?? str(args.query)) : undefined
+  const kind = cmd ? structuralCommand(cmd, isShell) : undefined
+  if (kind) structuralNow.set('cmd:' + kind, { label: kind, kind: '' })
+}
+
+/** At the end of Main's turn: this prompt's structural changes that no record answers and that were not told before. */
+const unansweredStructure = (): { label: string; kind: string; root?: string }[] => {
+  const open: { label: string; kind: string; root?: string }[] = []
+  for (const [key, item] of structuralNow) {
+    const answered = item.root ? decisionTouched.has(item.root.toLowerCase()) : decisionTouched.size > 0
+    if (answered || recordNoted.has(key)) continue
+    recordNoted.add(key)
+    open.push(item)
+  }
+  structuralNow.clear()
+  if (recordNoted.size > 500) recordNoted.clear()
+  return open
+}
+
+const decisionLine = (d: Decision, now: number): string =>
+  '- ' +
+  (d.id ? d.id + ' ' + d.title : d.file) +
+  (d.status ? ' · ' + d.status : '') +
+  (d.reversibility ? ' · ' + d.reversibility : '') +
+  (d.revisitWhen ? ' · revisit when: ' + d.revisitWhen : '') +
+  (d.revisitBy ? ' · by ' + d.revisitBy : '') +
+  (decisionDue(d, now) ? ' · DUE' : '')
+
+/** /muka decisions [folder]: the records of the named project, or of every project this chat has touched. */
+const decisionsCommand = async ($: EngineInterface, arg: string): Promise<string> => {
+  const roots = new Map<string, string>()
+  if (arg) {
+    // A folder as you would type it: ~ is your home folder, a bare name is inside the chat's folder.
+    let start = slash(arg)
+    if (/^~(?=\/|$)/.test(start)) {
+      const home = await homeDir($)
+      if (home) start = home + start.slice(1)
+    } else if (!/^(?:[a-zA-Z]:|\/)/.test(start) && projectRoot) start = slash(projectRoot) + '/' + start
+    const root = (await rootOf($, start)) ?? start
+    roots.set(root.toLowerCase(), root)
+  } else {
+    const own = projectRoot ? await rootOf($, slash(projectRoot)) : undefined
+    if (own) roots.set(own.toLowerCase(), own)
+    for (const [k, r] of seenRoots) roots.set(k, r)
+    for (const c of (await read($, changes)).slice(-20)) {
+      const r = isScratchPath(c.path) ? undefined : await rootOf($, dirOf(c.path))
+      if (r) roots.set(r.toLowerCase(), r)
+    }
+  }
+  if (roots.size === 0) return "Muka decisions: no project seen in this chat yet (the chat's folder is not inside a repository). Use /muka decisions <folder> to name one."
+  const now = await clockNow($)
+  const out: string[] = ['Muka decisions']
+  for (const [key, root] of roots) {
+    const log = await loadDecisions($, root)
+    decisionLogs.set(key, log)
+    if (!log.dir) {
+      out.push(log.name + ': no decision records. Looked in ' + root + ' for ' + DECISION_DIRS.join(', ') + '.')
+      continue
+    }
+    const due = log.list.filter(d => decisionDue(d, now)).length
+    out.push(log.name + ' · ' + root + '/' + log.dir + ' · ' + log.list.length + ' on record' + (due > 0 ? ', ' + due + ' due' : ''))
+    for (const d of log.list) out.push(decisionLine(d, now))
+  }
+  out.push('Due means the "Revisit by" date has passed; a record with no "Revisit by" date is never reported as due. Muka only reads these files: the architecture skill says how to write one.')
+  return out.join('\n')
+}
+
+// ---------------------------------------------------------------------------
 // Helper model guard: the rules' helper models, kept before a helper starts.
 
 let modelGuardOn = false
@@ -5794,6 +6101,9 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
     return { text: recapText(entries, label) }
   }
   if (words[0] === 'modes') return { text: modesList() }
+  if (words[0] === 'decisions' || words[0] === 'decision' || words[0] === 'adr') {
+    return { text: await decisionsCommand($, args.trim().replace(/^\S+\s*/, '').trim().replace(/^["']|["']$/g, '')) }
+  }
   if (words[0] === 'mode') {
     const id = words[1]
     if (id === undefined) return { text: modesList() }
@@ -5997,7 +6307,7 @@ export const register: Register = on => {
     const started = await next(e)
     await $.command.register({
       name: 'muka',
-      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka webhook <https address>|test|off, /muka wakes on|off, /muka memory [on|off|clear|search <words>], /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
+      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka decisions [folder], /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka webhook <https address>|test|off, /muka wakes on|off, /muka memory [on|off|clear|search <words>], /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
     })
     // On in every chat unless /savvy off turned it off; the delete guard is off
     // (it never asks) unless /savvy guard on turned it on.
@@ -6032,6 +6342,7 @@ export const register: Register = on => {
     modesSent.clear()
     modeLoaded.clear()
     modeNoted.clear()
+    resetDecisions()
     pendingPrompt.length = 0
     mainCalls = 0
     sizeAsked = false
@@ -6146,6 +6457,12 @@ export const register: Register = on => {
         if (unsent.length > 0) {
           for (const id of unsent) modesSent.add(id)
           extra.push(modesNote(unsent))
+        }
+        // Architecture mode: the decision log of the chat's own project, once per conversation.
+        if (modesOn.includes('architecture') && projectRoot && !isInjected(e.text)) {
+          const own = await rootOf($, slash(projectRoot)).catch(() => undefined)
+          const told = own ? await tellDecisions($, own).catch(() => undefined) : undefined
+          if (told) extra.push(told)
         }
         // Task memory: a remembered task of this project that this prompt is clearly about.
         if (memoryOn && !isInjected(e.text)) {
@@ -6298,6 +6615,15 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       // The modes switched on: a helper that writes code gets one line per mode, whatever the rules say.
       if (modesOn.length > 0 && !READERS.has(e.subagentType) && e.subagentType !== 'fork') {
         call = { ...call, prompt: `${call.prompt}\n\n${modeBrief(modesOn)}` }
+      }
+      // Architecture mode: a reviewer (or the checker) is pointed at the decision records of the projects this chat touched.
+      if (modesOn.includes('architecture') && /reviewer|checker/i.test(e.subagentType) && seenRoots.size > 0) {
+        const logs: { dir: string; count: number }[] = []
+        for (const root of seenRoots.values()) {
+          const log = await logOf($, root).catch(() => undefined)
+          if (log?.dir && log.list.length > 0) logs.push({ dir: root + '/' + log.dir, count: log.list.length })
+        }
+        if (logs.length > 0) call = { ...call, prompt: `${call.prompt}\n\n${decisionBrief(logs.slice(0, 4))}` }
       }
       const want = modelGuardOn ? guardModel(e.subagentType, e.model) : undefined
       if (want) {
@@ -6607,6 +6933,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         if (path && modesOn.length > 0 && (e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit' || e.tool === 'MultiEdit')) {
           await checkModes($, e.agentId, who, path)
         }
+        // Architecture mode: the project's decision log, and a structural change to answer at the end of the turn.
+        if (modesOn.includes('architecture')) await trackDecisions($, e.tool, args, path).catch(() => undefined)
         // A PLAN.md with a "Budget: $N" line sets this prompt's budget.
         if (path && baseName(path).toLowerCase() === 'plan.md' && (e.tool === 'Write' || e.tool === 'Edit')) {
           const n = planBudget(String(args.content ?? args.new_string ?? ''))
@@ -6799,6 +7127,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       reuseNoted.clear()
       capNoted.clear()
       modeNoted.clear()
+      structuralNow.clear()
       mainHelpers = 0
       sizeRuleNoted = false
       // The main-model note of the last prompt, never told (that prompt made no tool call after its size): dropped, and due again.
@@ -6959,6 +7288,21 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           // Best effort.
         }
       }
+      // Architecture mode: a structural change this prompt, with no decision record read or written in this chat.
+      if (modesOn.includes('architecture') && e.reason !== 'aborted') {
+        const open = unansweredStructure()
+        if (open.length > 0) {
+          const root = open.find(o => o.root)?.root
+          const dir = root ? root + '/' + (decisionLogs.get(root.toLowerCase())?.dir ?? 'docs/decisions') : undefined
+          pendingPrompt.push(noRecordNote(open, dir))
+          await addNotice($, 'waste', 'Main', `Architecture mode: ${open.map(o => o.label).slice(0, 4).join(', ')} changed with no decision record read or written in this chat`).catch(() => undefined)
+          try {
+            await Promise.resolve($.ui.toast('🏛 Structure changed with no decision record')).catch(() => undefined)
+          } catch {
+            // Best effort.
+          }
+        }
+      }
     }
     await refreshStatus($)
     await writeLive($, true)
@@ -6986,6 +7330,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         sizingSent = false
         modesSent.clear()
         modeLoaded.clear()
+        decisionsSent.clear()
         cacheSeen.compacted = true
         wasteState.reads.clear()
         // The tool results and notes are summarized away; the rules block stays.
@@ -7320,6 +7665,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           info_('info-recap-yesterday', 'Recap yesterday', 'recap yesterday'),
           info_('info-rules', 'Rules list', 'rules'),
           info_('info-modes', 'Modes list', 'modes'),
+          info_('info-decisions', 'Decisions', 'decisions'),
           info_('info-memory', 'Task memory', 'memory'),
           info_('info-webhook', 'Webhook', 'webhook'),
         ]),

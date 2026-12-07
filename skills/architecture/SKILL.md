@@ -9,13 +9,15 @@ Decide how a system or feature is structured before building it. Prefer the simp
 
 ## 1. Size it first
 
-Say the size in one line, then apply only that much.
+Size by how hard the decision is to undo, not by how much code it is. Say the size in one line, then apply only that much.
 
-- **One-file change:** read the code around it (step 2), state the one constraint that matters, name the pick in a sentence. Skip the rest.
-- **Feature:** steps 2 to 8 in a few lines each. Two options, a short decision record, a first slice.
-- **New system:** every step, written to a file (see "Where to write it").
+- **Easy to undo** (a library behind one function, a file layout, a setting, a name): read the code around it (step 2), then name the pick and the one constraint behind it in a sentence in your reply. No record. Skip the rest.
+- **Costly to undo** (several parts change together, an interface other code calls, a new part or a scheduled job): steps 2 to 8 in a few lines each. Two options, a decision record, a first slice.
+- **One-way** (a data model or a migration on real data, the host or the database, sign-in, anything with money or personal data, a public API or address that others depend on): every step, with numbers and a rollback, and the record written to its file before anything is built on it.
 
-If unsure, start at feature size and grow only if you find real risk (money, personal data, shared data, several teams).
+The test for one-way: could you go back next month by changing code only, with no data to move, nobody to tell and nothing to pay? If not, it is one-way.
+
+If unsure between two sizes, take the larger. A decision that turns out harder to undo than you sized it moves up a size at once.
 
 ## 2. Read what exists
 
@@ -24,7 +26,7 @@ Do this before proposing anything.
 1. Read the code layout, entry points and config.
 2. Read the data model (schema, migrations, types).
 3. Read the deploy setup (host, build, environment variables, scheduled jobs).
-4. Read prior decisions: docs folder, README, decision records, commit messages on the area.
+4. Read prior decisions: the project's decision records first (`docs/decisions`, or its own folder such as `docs/adr`), then the README and the commit messages on the area. A record that covers this area stands until a new one replaces it: say which record you are keeping, changing or replacing.
 
 Write down what you found as facts with file paths. If nothing exists, say so.
 
@@ -75,12 +77,31 @@ Give at least two real options, including the plainest one. For each: what it is
 
 ## 9. Record the decision
 
-Write a short decision record:
+A costly or one-way decision gets a record: one file per decision, short enough to read in a minute. Muka reads the heading and the five lines under it, so keep their names:
 
-- **Context:** the forces in two or three lines.
-- **Decision:** what was picked.
-- **Consequences:** what gets easier, what gets harder.
+```markdown
+# 0004: Sessions live in Postgres, not Redis
+
+- Date: 2026-12-07
+- Status: accepted
+- Reversibility: one-way
+- Revisit when: more than 500 people signed in at once, or a session read slower than 20 ms
+- Revisit by: 2027-06-01
+
+## Context
+The forces, in two or three lines.
+
+## Decision
+What was picked, and the option it beat.
+
+## Consequences
+What gets easier, what gets harder, and how to undo it.
+```
+
+- **Status:** `accepted`, or `replaced by 0007` once a later record takes its place. Never rewrite an old decision into a new one: write a new record and change only the old one's Status line.
+- **Reversibility:** `costly` or `one-way`.
 - **Revisit when:** the concrete signal that would reopen it (a number, a team change, a cost).
+- **Revisit by:** a date to look again even if the signal never comes. Optional, but Muka can only report a record as due by this date.
 
 ## 10. Smallest slice first
 
@@ -90,7 +111,7 @@ Name the thinnest end-to-end piece that proves the design works (one flow throug
 
 Produce exactly these headings, in order. Small work uses one to three lines each; write "none" rather than dropping a heading.
 
-1. **Size**
+1. **Size** (easy to undo, costly or one-way, and why)
 2. **What exists** (facts with file paths)
 3. **Forces** (numbers, assumptions marked)
 4. **Boundaries** (context and parts, diagram if it helps)
@@ -98,25 +119,28 @@ Produce exactly these headings, in order. Small work uses one to three lines eac
 6. **Interfaces and failure behaviour**
 7. **Options** (at least two) and **Pick**
 8. **Risks** (failure modes, limits, security and privacy, migration and rollback)
-9. **Decision record** (context, decision, consequences, revisit when)
+9. **Decision record** (the path of the file you wrote, or "none: easy to undo")
 10. **First slice**
 11. **Left out on purpose**
 
 ## Where to write it
 
-- Small work: in the chat.
-- A new system, or when the user asks for a document: a markdown file in the project's docs folder (for example `docs/architecture.md`, or one decision record per file if the project already does that).
+- Easy to undo: one sentence in the chat.
+- A decision record: one file per decision in the project's decisions folder. Use the folder the project already has (`docs/decisions`, `docs/adr`, `docs/adrs`, `doc/adr`, `docs/architecture/decisions`, `adr` or `decisions`); if it has none, create `docs/decisions`. Name the file with the next free four-digit number and a short title: `0004-sessions-in-postgres.md`.
+- The longer write-up of a new system (the eleven headings above), or when the user asks for a document: `docs/architecture.md`, with each decision still in its own record.
 - Never overwrite an existing document without asking. Add a new file or ask which section to change.
+- `/muka decisions` lists what is on record and what is due for a second look.
 
 ## Finish checklist
 
-- Did I read the code, data model and deploy setup before proposing?
+- Did I size it by how hard it is to undo?
+- Did I read the code, data model, deploy setup and the decision records that cover this area before proposing?
 - Does every force that drives the pick have a number or a marked assumption?
 - Does each piece of data have exactly one owner?
 - Did I give at least two real options and the reason for the pick?
 - Is failure behaviour stated for each boundary?
 - Is there a rollback or a stated reason none is needed?
-- Does the decision record say when to revisit?
+- Is there a record file for a costly or one-way decision, with its Status, Reversibility and Revisit when lines?
 - Is the first slice small enough to build in one sitting or one short branch?
 - Is the design the simplest one that meets the forces?
 - Did I write to the right place, without overwriting anything?
