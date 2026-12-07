@@ -35,6 +35,7 @@ You MUST name `model` and `effort` on every Agent call; the agent definition's d
 
 - **Brief:** the objective, the exact files, what is already known, done-when, the output format.
 - **Report back:** at most 150 words (Changed / Tested / Open issues).
+- **Report once, with nothing left running:** say in the brief that the helper must wait for or stop every background command, timer and monitor it started before it reports. A helper that has reported is not woken for a late result (the wake guard), so anything still running is never read.
 
 ## Sub-masters
 
