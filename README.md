@@ -287,6 +287,13 @@ Muka runs inside Claude Code as a plugin. Everything it does:
 
 Is it cheaper? Unproven yet. `/muka report` measures spend by model, helper and task size from your own prompts; give it a week, and compare a week with `/muka smart off`.
 
+## Checking a change
+
+Two checks, both from the plugin folder:
+
+- `bash tools/test-batches.sh` runs every test file, three at a time, and ends with one total line. Running all the files at once (`claude plugin test .`) can time out at random on a slow computer. Name files to run only those: `bash tools/test-batches.sh wakes.test.tsx`. A test that fails only with "timed out after 5000 ms" and passes when its file is run again is the computer being slow, not a fault.
+- `claude plugin validate .` reads the plugin the way Claude Code will.
+
 ## License
 
 Proprietary: all rights reserved. Nobody may use, copy, change or share Muka without written permission from Mulham Kassab. See [LICENSE](LICENSE).
