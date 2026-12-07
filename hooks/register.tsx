@@ -3628,6 +3628,62 @@ const pushPhone = async ($: EngineInterface, message: string): Promise<void> => 
   }
 }
 
+// ---------------------------------------------------------------------------
+// The webhook: the same two pings, sent to an address of yours (an ntfy topic,
+// a Discord or Slack webhook, any https endpoint). Off until you set one. The
+// address is a secret (whoever knows an ntfy topic can read it), so it is
+// never shown whole; and a message says only that something happened, unless
+// /muka webhook text on adds the project and the words, with secrets masked.
+
+let webhookUrl = ''
+let webhookText = false
+const WEBHOOK_TIMEOUT_MS = 5000
+/** A question must still be waiting this long after it was asked before the webhook hears of it. */
+const WEBHOOK_ASK_DELAY_MS = 15_000
+const JSON_HEADERS: Record<string, string> = { 'Content-Type': 'application/json' }
+
+/** A webhook address Muka accepts: https with a real host. Anything else is undefined. */
+export const webhookOf = (raw: unknown): string | undefined => {
+  if (typeof raw !== 'string') return undefined
+  const url = raw.trim()
+  const m = /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d{1,5})?(?:\/[^\s"'<>`]*)?$/i.exec(url)
+  return m ? url : undefined
+}
+
+/** The address as it may be shown: its host only. */
+export const maskWebhook = (url: string): string => {
+  const host = /^https:\/\/([^/:]+)/i.exec(url)?.[1]
+  return host ? `${host.toLowerCase()}/…` : 'set'
+}
+
+/** One alert's request: ntfy takes plain text with a Title header; Discord and Slack their own JSON; anything else a small JSON object. */
+export const webhookRequest = (url: string, title: string, body: string, at: number): { headers: Record<string, string>; body: string } => {
+  const host = (/^https:\/\/([^/:]+)/i.exec(url)?.[1] ?? '').toLowerCase()
+  const is = (domain: string): boolean => host === domain || host.endsWith(`.${domain}`)
+  if (is('ntfy.sh') || host.startsWith('ntfy.')) return { headers: { Title: title, 'Content-Type': 'text/plain; charset=utf-8' }, body }
+  if (is('discord.com') || is('discordapp.com')) return { headers: JSON_HEADERS, body: JSON.stringify({ content: `**${title}**: ${body}` }) }
+  if (host === 'hooks.slack.com') return { headers: JSON_HEADERS, body: JSON.stringify({ text: `*${title}*: ${body}` }) }
+  return { headers: JSON_HEADERS, body: JSON.stringify({ title, body, source: 'Muka', at }) }
+}
+
+/** An alert's words: what happened; the project and the details only when asked for, with secrets masked. */
+export const webhookBody = (what: string, project: string, detail: string | undefined, withText: boolean): string =>
+  clip(withText ? `${what}${project ? ` (${project})` : ''}${detail ? `: ${redactSecrets(clean(detail))}` : ''}` : what, 240)
+
+/** Sends one alert. Never awaited by a hook that the session waits on; never throws. Resolves whether it was delivered. */
+const sendWebhook = async ($: EngineInterface, what: string, detail?: string): Promise<boolean> => {
+  const url = webhookOf(webhookUrl)
+  if (!url) return false
+  try {
+    const project = (projectRoot ?? '').replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() ?? ''
+    const req = webhookRequest(url, 'Muka', webhookBody(what, project, detail, webhookText), Date.now())
+    const res = await $.http.fetch(url, { method: 'POST', headers: req.headers, body: req.body, timeoutMs: WEBHOOK_TIMEOUT_MS, redirect: 'manual' } as never)
+    return res.ok === true
+  } catch {
+    return false
+  }
+}
+
 /** Sound now, and a notification that fires only if you have stepped away. */
 const ping = async ($: EngineInterface, text: string, key: string, delayMs: number): Promise<void> => {
   if (!pingsOn) return
@@ -3644,6 +3700,13 @@ const ping = async ($: EngineInterface, text: string, key: string, delayMs: numb
  */
 const pingQuestion = async ($: EngineInterface, id: string, question: string): Promise<void> => {
   if (!pingsOn) return
+  // The webhook hears of it only if it is still waiting after 15 seconds (nothing here waits for that).
+  if (webhookUrl) {
+    void $.clock
+      .sleep(WEBHOOK_ASK_DELAY_MS)
+      .then(() => (pendingAsks.has(id) ? sendWebhook($, 'A question is waiting', question) : false))
+      .catch(() => undefined)
+  }
   await ping($, `Claude is asking: ${question}`, `ask-${id}`, 15_000)
 }
 
@@ -3657,6 +3720,7 @@ const unpingQuestion = async ($: EngineInterface, id: string): Promise<void> => 
 const pingDone = async ($: EngineInterface, info: MainInfo, durationMs: number): Promise<void> => {
   if (!pingsOn || durationMs < LONG_TASK_MS) return
   const text = `Done in ${duration(durationMs)}${info.prompt ? `: ${info.prompt}` : ''}`
+  void sendWebhook($, `A task finished after ${duration(durationMs)}`, info.prompt).catch(() => undefined)
   await ping($, text, `done-${Date.now()}`, 5_000)
   await pushPhone($, text)
 }
@@ -4812,6 +4876,179 @@ export const wakeNote = (type: string): string =>
 const wasMessaged = (id: string, name: unknown, now: number): boolean =>
   [id, name].some(k => typeof k === 'string' && k !== '' && now - (messagedAt.get(k) ?? Number.NEGATIVE_INFINITY) < WAKE_MESSAGE_MS)
 
+// ---------------------------------------------------------------------------
+// Task memory (off until /muka memory on): what a finished prompt changed and
+// read, kept per project across chats. A later prompt that is clearly about
+// the same thing gets one short note naming those files, so the search is not
+// done twice. Only what Muka saw is kept (the prompt's first words with
+// secrets masked, file names): never the answer's text. Matching is by shared
+// words, kept strict: a wrong match costs more than a missed one.
+
+export type MemoryEntry = {
+  id: string
+  at: number
+  /** The session that did the task (its own later prompts get no note: the work is still in its context). */
+  session: string
+  /** The prompt's first words, secrets masked. */
+  prompt: string
+  /** The words it is matched by. */
+  words: string[]
+  /** Files it changed, relative to the project. */
+  changed: string[]
+  /** Names of the files it read most. */
+  read: string[]
+  /** Times a later prompt was given this entry. */
+  hits?: number
+}
+
+let memoryOn = false
+/** Entries already given in this conversation (each once). */
+const memoryGiven = new Set<string>()
+/** What this session's prompts were given, newest last, for /muka memory. */
+const memoryHits: { at: number; prompt: string; score: number }[] = []
+const MEMORY_KEPT = 60
+/** A match needs this many shared words, and this share of the shorter side's words. */
+const MEMORY_MIN_SHARED = 3
+const MEMORY_MIN_SCORE = 0.6
+/** A prompt with fewer words than this says too little to match on ("ok do it"). */
+const MEMORY_MIN_WORDS = 4
+
+const MEMORY_STOP = new Set(
+  'the and for with from this that into onto not but are was has have had will its our your you what when where how why which there here just more some one two see look get set put still again okay yes please also then now new can could should would let lets fix add make update change check create build run use need want all any does did done them they their about only like same other each every very much many been being over under after before while than too out off via per yet may might must it is in on of to as at by be do or if so we me my an no up'.split(
+    ' ',
+  ),
+)
+
+/** The words a prompt is matched by: lower-case, 3+ characters, no filler, each once, at most 24. */
+export const memoryWords = (text: string): string[] => {
+  const out: string[] = []
+  for (const raw of text.toLowerCase().split(/[^\p{L}\p{N}_.-]+/u)) {
+    const w = raw.replace(/^[._-]+|[._-]+$/g, '')
+    if (w.length < 3 || MEMORY_STOP.has(w) || out.includes(w)) continue
+    out.push(w)
+    if (out.length >= 24) break
+  }
+  return out
+}
+
+/** How alike a prompt and a remembered task are: the shared words over the shorter side; 0 under three shared words. A file the task touched, named in the prompt, counts double. */
+export const memoryScore = (words: string[], entry: Pick<MemoryEntry, 'words' | 'changed' | 'read'>): number => {
+  if (words.length < MEMORY_MIN_WORDS || entry.words.length === 0) return 0
+  const files = new Set([...entry.changed, ...entry.read].map(p => baseName(p).toLowerCase()))
+  let shared = 0
+  for (const w of words) {
+    if (files.has(w)) shared += 2
+    else if (entry.words.includes(w)) shared += 1
+  }
+  if (shared < MEMORY_MIN_SHARED) return 0
+  return Math.min(1, shared / Math.min(words.length, entry.words.length))
+}
+
+/** The best remembered task for a prompt, when one is alike enough; never this session's own, never one already given. */
+export const memoryMatch = (
+  text: string,
+  entries: MemoryEntry[],
+  skip: { session?: string; given?: ReadonlySet<string>; minScore?: number } = {},
+): { entry: MemoryEntry; score: number } | undefined => {
+  const words = memoryWords(text)
+  let best: { entry: MemoryEntry; score: number } | undefined
+  for (const entry of entries) {
+    if (entry.session === skip.session || skip.given?.has(entry.id)) continue
+    const score = memoryScore(words, entry)
+    if (score >= (skip.minScore ?? MEMORY_MIN_SCORE) && (!best || score > best.score || (score === best.score && entry.at > best.entry.at))) best = { entry, score }
+  }
+  return best
+}
+
+/** The list with one more task: a near-identical older one is replaced, and the oldest go past the limit. */
+export const rememberTask = (entries: MemoryEntry[], entry: MemoryEntry): MemoryEntry[] => {
+  const same = (a: MemoryEntry): boolean => {
+    const shared = a.words.filter(w => entry.words.includes(w)).length
+    return shared / Math.max(1, Math.max(a.words.length, entry.words.length)) >= 0.8
+  }
+  return [...entries.filter(a => !same(a)), entry].slice(-MEMORY_KEPT)
+}
+
+/** The note a matching prompt carries. */
+export const memoryNote = (entry: MemoryEntry, changed: string[], read: string[]): string =>
+  [
+    `Muka task memory: a similar task was finished in this project on ${new Date(entry.at).toISOString().slice(0, 10)}: "${entry.prompt}".`,
+    changed.length > 0 ? `It changed: ${changed.join(', ')}.` : '',
+    read.length > 0 ? `It read: ${read.join(', ')}.` : '',
+    'Start from these files instead of searching again. They may have changed since: read before you rely on them, and ignore this note if the task is a different one.',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+/** The store key for this project's memory: one list per project folder. */
+const memoryKey = (): string | undefined => {
+  if (!projectRoot) return undefined
+  const p = projectRoot.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  return p ? `mem:${p.slice(-180)}` : undefined
+}
+
+const readMemory = async ($: EngineInterface): Promise<MemoryEntry[]> => {
+  const key = memoryKey()
+  if (!key) return []
+  const v = (await $.store.get(key).catch(() => undefined)) as unknown
+  return Array.isArray(v) ? (v as MemoryEntry[]).filter(a => a && typeof a.id === 'string' && Array.isArray(a.words) && Array.isArray(a.changed) && Array.isArray(a.read)) : []
+}
+
+/** A path inside the project, relative to it with forward slashes; undefined for one outside. */
+export const insideProject = (path: string, root: string | undefined): string | undefined => {
+  if (!root) return undefined
+  const p = path.replace(/\\/g, '/')
+  const r = root.replace(/\\/g, '/').replace(/\/+$/, '')
+  return p.toLowerCase().startsWith(`${r.toLowerCase()}/`) ? p.slice(r.length + 1) : undefined
+}
+
+/** A finished prompt of Main's, remembered when it did real work: it changed a file, or read at least five. */
+const recordMemory = async ($: EngineInterface, prompt: string, files: FileChange[], feed: ActivityItem[]): Promise<void> => {
+  const key = memoryKey()
+  if (!memoryOn || !key) return
+  const said = clip(redactSecrets(clean(prompt)), 160)
+  const words = memoryWords(said)
+  if (words.length < MEMORY_MIN_WORDS) return
+  const changed = [...new Set(files.map(c => insideProject(c.path, projectRoot)).filter((p): p is string => p !== undefined))].slice(0, 12)
+  const counts = new Map<string, number>()
+  for (const s of feed) {
+    if (s.tool !== 'Read' || !s.label.startsWith('Read ')) continue
+    const name = s.label.slice(5).trim()
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  const read = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name]) => name)
+    .filter(name => !changed.some(p => baseName(p) === name))
+    .slice(0, 8)
+  if (changed.length === 0 && counts.size < 5) return
+  const at = Date.now()
+  const entry: MemoryEntry = { id: `${at}-${++noticeSeq}`, at, session: sessionId, prompt: said, words, changed, read }
+  await $.store.set(key, rememberTask(await readMemory($), entry))
+}
+
+/** The note for a new prompt, when a remembered task of this project is alike enough; undefined otherwise. */
+const recallMemory = async ($: EngineInterface, text: string): Promise<string | undefined> => {
+  const key = memoryKey()
+  if (!memoryOn || !key) return undefined
+  const entries = await readMemory($)
+  const hit = memoryMatch(text, entries, { session: sessionId, given: memoryGiven })
+  if (!hit) return undefined
+  // Files that are gone are left out; a task with none left is not worth a note.
+  const root = (projectRoot ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
+  const changed: string[] = []
+  for (const p of hit.entry.changed.slice(0, 8)) {
+    if ((await $.fs.exists(`${root}/${p}`).catch(() => false)) === true) changed.push(p)
+  }
+  if (changed.length === 0 && hit.entry.read.length === 0) return undefined
+  memoryGiven.add(hit.entry.id)
+  memoryHits.push({ at: Date.now(), prompt: hit.entry.prompt, score: hit.score })
+  if (memoryHits.length > 20) memoryHits.shift()
+  await $.store.set(key, entries.map(a => (a.id === hit.entry.id ? { ...a, hits: (a.hits ?? 0) + 1 } : a))).catch(() => undefined)
+  void Promise.resolve($.ui.toast(clip(`Muka memory: reusing "${hit.entry.prompt}"`, 120))).catch(() => undefined)
+  return memoryNote(hit.entry, changed, hit.entry.read)
+}
+
 /** A Skill call names a mode's skill (`muka:<id>`): the mode it loads, or undefined. A bare `<id>` is someone else's skill. */
 export const modeOfSkill = (skill: unknown): string | undefined => {
   if (typeof skill !== 'string') return undefined
@@ -5064,6 +5301,8 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
     `- Modes: ${modesOn.length ? MODES.filter(m => modesOn.includes(m.id)).map(m => `${m.icon} ${m.title}`).join(', ') : 'none on'} (/muka modes, /muka mode <id> on|off)`,
     `- Delete guard: ${isGuardOn ? 'on' : 'off'} (/muka guard on, /muka guard off)`,
     `- Pings: ${pingsOn ? 'on' : 'off'} (/muka ping on, /muka ping off)`,
+    `- Task memory: ${memoryOn ? 'on' : 'off'} (/muka memory on|off, /muka memory, /muka memory search <words>, /muka memory clear)`,
+    `- Webhook: ${webhookUrl ? `on, to ${maskWebhook(webhookUrl)}${webhookText ? ', with the words' : ''}` : 'off'} (/muka webhook <https address>, /muka webhook test, /muka webhook text on|off, /muka webhook off)`,
     `- Wake guard: ${wakeGuardOn ? 'on' : 'off'} (/muka wakes on, /muka wakes off: a helper that has reported is not woken by work it left running)`,
     `- Motion: ${motionOn ? 'on' : 'off'} (/muka motion on, /muka motion off)`,
     `- Waste nudges: ${nudgesOn ? 'on' : 'off'} (/muka nudges on, /muka nudges off)`,
@@ -5415,6 +5654,93 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
         : 'Muka pings off.',
     }
   }
+  if (words[0] === 'memory') {
+    const sub = words[1]
+    if (sub === 'on' || sub === 'off') {
+      memoryOn = sub === 'on'
+      await $.store.set('memory', memoryOn)
+      return {
+        text: memoryOn
+          ? 'Muka task memory on: each finished prompt that changed or read files is remembered for this project (its first words with secrets masked, and the file names). A later prompt that is clearly about the same thing gets one short note naming those files. See /muka memory.'
+          : 'Muka task memory off: nothing is remembered and no notes are added. What was remembered stays until /muka memory clear.',
+      }
+    }
+    if (sub === 'clear') {
+      const key = memoryKey()
+      if (key) await $.store.set(key, [])
+      memoryGiven.clear()
+      return { text: 'Muka task memory: cleared for this project.' }
+    }
+    const entries = await readMemory($)
+    if (sub === 'search') {
+      const query = args.trim().replace(/^memory\s+search\s*/i, '')
+      if (!query) return { text: 'Use /muka memory search <words>.' }
+      const qw = memoryWords(query)
+      const found = entries
+        .map(entry => ({ entry, shared: qw.filter(w => entry.words.includes(w) || [...entry.changed, ...entry.read].some(p => baseName(p).toLowerCase() === w)).length }))
+        .filter(m => m.shared > 0)
+        .sort((a, b) => b.shared - a.shared || b.entry.at - a.entry.at)
+        .slice(0, 5)
+      if (found.length === 0) return { text: `Muka task memory: nothing remembered for this project matches "${clip(clean(query), 80)}".` }
+      return {
+        text: ['Muka task memory, best matches:', ...found.map(m => `- ${new Date(m.entry.at).toISOString().slice(0, 10)} "${m.entry.prompt}" · ${[...m.entry.changed, ...m.entry.read].slice(0, 5).join(', ') || 'no files'}`)].join('\n'),
+      }
+    }
+    return {
+      text: [
+        `Muka task memory is ${memoryOn ? 'on' : 'off'} (/muka memory on, /muka memory off).`,
+        `- Remembered for this project: ${plural(entries.length, 'task')} (the last ${MEMORY_KEPT} are kept; /muka memory clear empties it).`,
+        `- Notes given in this chat: ${memoryHits.length}${memoryHits.length > 0 ? `, the last for "${memoryHits[memoryHits.length - 1]!.prompt}" (${Math.round(memoryHits[memoryHits.length - 1]!.score * 100)}% alike)` : ''}.`,
+        ...entries
+          .slice(-5)
+          .reverse()
+          .map(a => `  · ${new Date(a.at).toISOString().slice(0, 10)} "${a.prompt}" · ${plural(a.changed.length, 'file')} changed${a.hits ? ` · reused ${a.hits}×` : ''}`),
+        '- A note is added only when a new prompt shares at least 3 distinctive words with a remembered one. /muka memory search <words> looks through them.',
+      ].join('\n'),
+    }
+  }
+  if (words[0] === 'webhook') {
+    const state = (): string =>
+      webhookUrl
+        ? `on, to ${maskWebhook(webhookUrl)} (${webhookText ? 'with the project and the words, secrets masked' : 'no project name or words'})`
+        : 'off'
+    const sub = words[1]
+    if (sub === undefined) {
+      return {
+        text: `Muka webhook is ${state()}. Use /muka webhook <https address> (an ntfy topic, a Discord or Slack webhook, any https endpoint), /muka webhook test, /muka webhook text on|off, /muka webhook off.`,
+      }
+    }
+    if (sub === 'off' || sub === 'none' || sub === 'clear') {
+      webhookUrl = ''
+      await $.store.set('webhook', '')
+      return { text: 'Muka webhook off: nothing is sent outside this computer.' }
+    }
+    if (sub === 'text') {
+      if (words[2] !== undefined && words[2] !== 'on' && words[2] !== 'off') {
+        return { text: `Muka webhook text is ${webhookText ? 'on' : 'off'}. Use /muka webhook text on or /muka webhook text off.` }
+      }
+      webhookText = words[2] === 'on' ? true : words[2] === 'off' ? false : !webhookText
+      await $.store.set('webhookText', webhookText)
+      return {
+        text: webhookText
+          ? 'Muka webhook text on: an alert carries the project name and the first words of the question or prompt, with secrets masked.'
+          : 'Muka webhook text off: an alert says only that a question is waiting or a task finished.',
+      }
+    }
+    if (sub === 'test') {
+      if (!webhookUrl) return { text: 'Muka webhook is off. Set one first: /muka webhook <https address>.' }
+      const sent = await sendWebhook($, 'Test alert from Muka')
+      return { text: sent ? `Muka webhook: test alert sent to ${maskWebhook(webhookUrl)}.` : `Muka webhook: the test alert did not get through to ${maskWebhook(webhookUrl)} (refused, unreachable or timed out).` }
+    }
+    // The address as typed: its path is case-sensitive.
+    const url = webhookOf(args.trim().split(/\s+/)[1])
+    if (!url) return { text: 'Muka webhook: that is not an https address. Use /muka webhook https://ntfy.sh/<your-topic>, or /muka webhook off.' }
+    webhookUrl = url
+    await $.store.set('webhook', url)
+    return {
+      text: `Muka webhook set: when a question waits 15 seconds or a long task finishes, an alert goes to ${maskWebhook(url)}. It says only that it happened (/muka webhook text on adds the project and the words). Try it: /muka webhook test.`,
+    }
+  }
   if (words[0] === 'wakes' || words[0] === 'wake') {
     if (words[1] !== undefined && words[1] !== 'on' && words[1] !== 'off') {
       return { text: `Muka wake guard is ${wakeGuardOn ? 'on' : 'off'}. Use /muka wakes on or /muka wakes off.` }
@@ -5652,7 +5978,7 @@ export const register: Register = on => {
     const started = await next(e)
     await $.command.register({
       name: 'muka',
-      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
+      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka webhook <https address>|test|off, /muka wakes on|off, /muka memory [on|off|clear|search <words>], /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
     })
     // On in every chat unless /savvy off turned it off; the delete guard is off
     // (it never asks) unless /savvy guard on turned it on.
@@ -5662,6 +5988,9 @@ export const register: Register = on => {
     pingsOn = (await $.store.get('pings')) !== false
     liveOn = (await $.store.get('live').catch(() => undefined)) !== false
     wakeGuardOn = (await $.store.get('wakeGuard').catch(() => undefined)) !== false
+    webhookUrl = webhookOf(await $.store.get('webhook').catch(() => undefined)) ?? ''
+    webhookText = (await $.store.get('webhookText').catch(() => undefined)) === true
+    memoryOn = (await $.store.get('memory').catch(() => undefined)) === true
     motionOn = (await $.store.get('motion')) !== false
     nudgesOn = (await $.store.get('nudges')) !== false
     modelGuardOn = (await $.store.get('models')) === true
@@ -5798,6 +6127,11 @@ export const register: Register = on => {
         if (unsent.length > 0) {
           for (const id of unsent) modesSent.add(id)
           extra.push(modesNote(unsent))
+        }
+        // Task memory: a remembered task of this project that this prompt is clearly about.
+        if (memoryOn && !isInjected(e.text)) {
+          const remembered = await recallMemory($, e.text).catch(() => undefined)
+          if (remembered) extra.push(remembered)
         }
         if (ruleOn('large') && !largeSent && looksLarge(e.text)) {
           largeSent = true
@@ -6562,6 +6896,10 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         notices: notes.filter(n => n.at >= Date.now() - e.durationMs).length,
       }
       await update($, reflection, r => ({ ...r, recap }))
+      // Task memory: what this prompt changed and read, for a later prompt about the same thing.
+      if (memoryOn && e.reason === 'answer' && info.prompt) {
+        await recordMemory($, info.prompt, files, await read($, activity)).catch(() => undefined)
+      }
       // The recap log and the "finished" ping, both best effort.
       const costUsd = estimateUsd(usage, model) + list.reduce((n, a) => n + estimateUsd(a.usage, a.model), 0)
       await appendLog($, {
@@ -6909,6 +7247,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           switchBtn('models', '🛡 Model guard', modelGuardOn, cmd(`models ${modelGuardOn ? 'off' : 'on'}`)),
           switchBtn('guard', '🗑 Delete guard', isGuardOn, cmd(`guard ${isGuardOn ? 'off' : 'on'}`)),
           switchBtn('pings', '🔔 Pings', pingsOn, cmd(`ping ${pingsOn ? 'off' : 'on'}`)),
+          switchBtn('wakes', '💤 Wake guard', wakeGuardOn, cmd(`wakes ${wakeGuardOn ? 'off' : 'on'}`)),
+          switchBtn('memory', '🗂 Task memory', memoryOn, cmd(`memory ${memoryOn ? 'off' : 'on'}`)),
           switchBtn('motion', '✨ Motion', motionOn, () => setMotion($, !motionOn)),
           <Button
             key="menu-trim"
@@ -6955,6 +7295,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           info_('info-recap-yesterday', 'Recap yesterday', 'recap yesterday'),
           info_('info-rules', 'Rules list', 'rules'),
           info_('info-modes', 'Modes list', 'modes'),
+          info_('info-memory', 'Task memory', 'memory'),
+          info_('info-webhook', 'Webhook', 'webhook'),
         ]),
         group('Tools', [
           info_('rea-status', 'REA status', 'rea'),
@@ -6962,6 +7304,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           info_('rea-doctor', 'REA doctor', 'rea doctor'),
           info_('setup', 'Setup', 'setup'),
           sure('setup-undo', 'Setup undo', 'setup undo'),
+          info_('webhook-test', 'Send test alert', 'webhook test'),
         ]),
         <Text bold>Result</Text>,
         result === '' ? <Text dimColor>The Info and Tools buttons print here.</Text> : <Markdown text={result.replace(/\n/g, '  \n')} />,

@@ -486,11 +486,11 @@ test('the Menu: every command has a button; toggles show their state and flip; t
   const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.props.key)).filter(k => k.startsWith('menu-'))
   expect(new Set(keys).size).toBe(keys.length)
   for (const k of [
-    'rules', 'nudges', 'models', 'guard', 'pings', 'motion', 'trim', 'caps-hard', 'depth', 'budget',
+    'rules', 'nudges', 'models', 'guard', 'pings', 'wakes', 'memory', 'motion', 'trim', 'caps-hard', 'depth', 'budget',
     'view-rules', 'view-context', 'view-report', 'view-alerts', 'view-changes', 'view-activity',
     'wrap', 'stop', 'verify', 'handoff', 'compact',
-    'info-status', 'info-cache', 'info-caps', 'info-audit', 'info-recap-today', 'info-recap-yesterday', 'info-rules',
-    'rea-status', 'rea-setup', 'rea-doctor', 'setup', 'setup-undo',
+    'info-status', 'info-cache', 'info-caps', 'info-audit', 'info-recap-today', 'info-recap-yesterday', 'info-rules', 'info-memory', 'info-webhook',
+    'rea-status', 'rea-setup', 'rea-doctor', 'setup', 'setup-undo', 'webhook-test',
   ]) expect(keys).toContain(`menu-${k}`)
   for (const h of ['Switches', 'Views', 'Actions', 'Info', 'Tools']) expect(await ui.find({ type: 'Text', text: h })).toBeDefined()
   // Toggles: primary when on, the state in the label, one press flips.
@@ -543,6 +543,37 @@ test('the Menu: every command has a button; toggles show their state and flip; t
   // A view button opens the view.
   await ui.press({ key: 'menu-view-context' })
   expect(await ui.find({ type: 'Text', text: /^Context: what filled Main's context/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the Menu: the wake guard and task memory switches flip; the webhook buttons print what the command says', async ($, on) => {
+  engine(on)
+  await start($)
+  const ui = await mount($)
+  await ui.press({ key: 'tab-menu' })
+  const state = async (k: string) => {
+    const b = (await ui.find({ type: 'Button', key: `menu-${k}` }))!
+    return `${String(b.props.label).replace(/^\S+ /, '')}|${String(b.props.variant)}`
+  }
+  const printed = async () => String((await ui.find({ type: 'Markdown' }))!.props.text)
+  expect(await state('wakes')).toBe('Wake guard: on|primary')
+  await ui.press({ key: 'menu-wakes' })
+  expect(await state('wakes')).toBe('Wake guard: off|secondary')
+  expect((await muka($, 'wakes maybe')).text).toMatch(/^Muka wake guard is off/)
+  await ui.press({ key: 'menu-wakes' })
+  expect(await state('wakes')).toBe('Wake guard: on|primary')
+  expect(await state('memory')).toBe('Task memory: off|secondary')
+  await ui.press({ key: 'menu-memory' })
+  expect(await state('memory')).toBe('Task memory: on|primary')
+  await ui.press({ key: 'menu-info-memory' })
+  expect(await printed()).toContain('Muka task memory is on')
+  await ui.press({ key: 'menu-memory' })
+  expect(await state('memory')).toBe('Task memory: off|secondary')
+  // No address is set: the status says off, and the test button says to set one, sending nothing.
+  await ui.press({ key: 'menu-info-webhook' })
+  expect(await printed()).toContain('Muka webhook is off')
+  await ui.press({ key: 'menu-webhook-test' })
+  expect(await printed()).toContain('Set one first')
   await ui.unmount()
 })
 
