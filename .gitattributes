@@ -1,0 +1,2 @@
+# Shell scripts keep Unix line endings on every computer: bash cannot run them otherwise.
+*.sh text eol=lf
