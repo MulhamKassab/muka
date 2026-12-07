@@ -3699,14 +3699,15 @@ const ping = async ($: EngineInterface, text: string, key: string, delayMs: numb
  * push covers your phone.
  */
 const pingQuestion = async ($: EngineInterface, id: string, question: string): Promise<void> => {
-  if (!pingsOn) return
-  // The webhook hears of it only if it is still waiting after 15 seconds (nothing here waits for that).
+  // The webhook has its own switch (/muka webhook off), apart from pings. It hears of
+  // the question only if it is still waiting after 15 seconds (nothing here waits for that).
   if (webhookUrl) {
     void $.clock
       .sleep(WEBHOOK_ASK_DELAY_MS)
       .then(() => (pendingAsks.has(id) ? sendWebhook($, 'A question is waiting', question) : false))
       .catch(() => undefined)
   }
+  if (!pingsOn) return
   await ping($, `Claude is asking: ${question}`, `ask-${id}`, 15_000)
 }
 
@@ -3718,9 +3719,11 @@ const unpingQuestion = async ($: EngineInterface, id: string): Promise<void> => 
 
 /** A long task finished: sound, a notification if you are away, and a phone push. */
 const pingDone = async ($: EngineInterface, info: MainInfo, durationMs: number): Promise<void> => {
-  if (!pingsOn || durationMs < LONG_TASK_MS) return
+  if (durationMs < LONG_TASK_MS) return
   const text = `Done in ${duration(durationMs)}${info.prompt ? `: ${info.prompt}` : ''}`
+  // The webhook has its own switch, apart from pings.
   void sendWebhook($, `A task finished after ${duration(durationMs)}`, info.prompt).catch(() => undefined)
+  if (!pingsOn) return
   await ping($, text, `done-${Date.now()}`, 5_000)
   await pushPhone($, text)
 }
@@ -4876,6 +4879,18 @@ export const wakeNote = (type: string): string =>
 const wasMessaged = (id: string, name: unknown, now: number): boolean =>
   [id, name].some(k => typeof k === 'string' && k !== '' && now - (messagedAt.get(k) ?? Number.NEGATIVE_INFINITY) < WAKE_MESSAGE_MS)
 
+// A helper's own helpers whose finish has already woken it: each one counts once.
+const childWoke = new Set<string>()
+
+/**
+ * The helpers of this helper that can be why it wakes: one still running, or
+ * one that finished after it reported and has not woken it yet. A helper's
+ * result reaches its starter as a task notification too, so the wake guard
+ * must let that one through.
+ */
+export const wakingChildren = (list: SubAgent[], id: string, reportedAt: number, seen: ReadonlySet<string> = childWoke): SubAgent[] =>
+  list.filter(c => c.parentId === id && (c.status === 'running' || ((c.endedAt ?? 0) >= reportedAt && !seen.has(c.id))))
+
 // ---------------------------------------------------------------------------
 // Task memory (off until /muka memory on): what a finished prompt changed and
 // read, kept per project across chats. A later prompt that is clearly about
@@ -5738,7 +5753,7 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
     webhookUrl = url
     await $.store.set('webhook', url)
     return {
-      text: `Muka webhook set: when a question waits 15 seconds or a long task finishes, an alert goes to ${maskWebhook(url)}. It says only that it happened (/muka webhook text on adds the project and the words). Try it: /muka webhook test.`,
+      text: `Muka webhook set: when a question waits 15 seconds or a long task finishes, an alert goes to ${maskWebhook(url)}. It says only that it happened (/muka webhook text on adds the project and the words). It has its own switch: /muka ping off does not stop it, /muka webhook off does. Try it: /muka webhook test.`,
     }
   }
   if (words[0] === 'wakes' || words[0] === 'wake') {
@@ -5749,7 +5764,7 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
     await $.store.set('wakeGuard', wakeGuardOn)
     return {
       text: wakeGuardOn
-        ? 'Muka wake guard on: a helper that has reported is not woken again by a command, timer or monitor it left running. A message from its starter still wakes it.'
+        ? 'Muka wake guard on: a helper that has reported is not woken again by a command, timer or monitor it left running. A message from its starter, or one of its own helpers finishing, still wakes it.'
         : 'Muka wake guard off: a helper is woken by anything it left running, even after its report.',
     }
   }
@@ -6173,9 +6188,14 @@ ${largeText(rulesOff)}`)
       let skip = false
       let byTask = false
       try {
-        const known = (await read($, agents)).find(a => a.id === resumeId)
+        const listed = await read($, agents)
+        const known = listed.find(a => a.id === resumeId)
         byTask = isTaskWake(e.prompt)
-        if (wakeGuardOn && known && known.status !== 'running' && known.reportedAt !== undefined && byTask && !wasMessaged(resumeId, e.name, Date.now())) {
+        // Its own helper finishing (or still at work) is a real reason to wake: never skipped.
+        const children = known ? wakingChildren(listed, resumeId, known.reportedAt ?? 0) : []
+        for (const c of children) if (c.status !== 'running') childWoke.add(c.id)
+        if (childWoke.size > 500) childWoke.clear()
+        if (wakeGuardOn && known && known.status !== 'running' && known.reportedAt !== undefined && byTask && children.length === 0 && !wasMessaged(resumeId, e.name, Date.now())) {
           skip = true
           await update($, agents, l => l.map(a => (a.id === resumeId ? { ...a, wakesSkipped: (a.wakesSkipped ?? 0) + 1 } : a)))
           if (!wakeNoted.has(resumeId)) {

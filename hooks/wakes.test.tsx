@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { WAKE_DENY, isTaskWake, wakeNote } from './register'
+import { WAKE_DENY, isTaskWake, wakeNote, wakingChildren } from './register'
 
 type Body = Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>
 type Engine = Parameters<Body>[0]
@@ -149,6 +149,43 @@ test('the wake guard: a helper that has reported is not woken by background work
   const list = await helpers($, files)
   expect(list[0]!.status).toBe('done')
   expect(list[0]!.wakesSkipped).toBe(2)
+})
+
+test('the wake guard never parks a sub-master: its own helper finishing wakes it, once', async ($, on) => {
+  const { files } = engine(on)
+  await start($)
+  await spawn($)
+  // It starts a helper of its own in the background, then reports early.
+  expect((await spawn($, { description: 'Check the templates', parentAgentId: 'agent-1' })).agentId).toBe('agent-2')
+  await step($, 'agent-1', 'SubagentHandback')
+  await rest($, 'agent-1')
+  // A timer fires while its helper is still at work: let through, the helper's result is still to come.
+  expect((await wake($, 'agent-1', TASK_WAKE)).agentId).toBe('agent-1')
+  await rest($, 'agent-1')
+  // Its helper finishes: that notification must reach it.
+  await rest($, 'agent-2')
+  const woken = await wake($, 'agent-1', TASK_WAKE)
+  expect(woken.deny).toBeUndefined()
+  expect(woken.agentId).toBe('agent-1')
+  await rest($, 'agent-1')
+  // The same finished helper does not open the door twice: a leftover timer is skipped again.
+  expect((await wake($, 'agent-1', TASK_WAKE)).deny).toBe(WAKE_DENY)
+  const list = await helpers($, files)
+  expect(list.find(h => h.id === 'agent-1')!.wakesSkipped).toBe(1)
+})
+
+test('wakingChildren: a running helper, or one that finished after the report and has not woken it yet', () => {
+  const base = { type: 'builder', description: 'd', model: 'sonnet', startedAt: 0, steps: [], stepCount: 0 }
+  const list = [
+    { ...base, id: 'p', status: 'done', endedAt: 50, reportedAt: 40 },
+    { ...base, id: 'early', parentId: 'p', status: 'done', endedAt: 30 },
+    { ...base, id: 'late', parentId: 'p', status: 'done', endedAt: 60 },
+    { ...base, id: 'busy', parentId: 'p', status: 'running' },
+    { ...base, id: 'other', parentId: 'q', status: 'running' },
+  ] as never
+  expect(wakingChildren(list, 'p', 40, new Set()).map(c => c.id)).toEqual(['late', 'busy'])
+  expect(wakingChildren(list, 'p', 40, new Set(['late'])).map(c => c.id)).toEqual(['busy'])
+  expect(wakingChildren(list, 'nobody', 0, new Set())).toEqual([])
 })
 
 test('the wake guard lets through: a message from the starter, a helper that has not reported, and everything when it is off', async ($, on) => {

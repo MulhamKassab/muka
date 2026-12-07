@@ -63,9 +63,9 @@ To remove what setup installed, type `/muka setup undo`; `/muka all off` switche
 | `/muka budget 5` / `/muka budget off` | A spending cap per prompt (none by default) |
 | `/muka guard on` / `/muka guard off` | Ask before shell commands delete files (off by default) |
 | `/muka ping on` / `/muka ping off` | Sound, notification and phone push (on by default) |
-| `/muka webhook <https address>` / `/muka webhook test` / `/muka webhook text on` / `/muka webhook off` | Alerts to an address you choose (an ntfy topic, a Discord or Slack webhook, any https endpoint) when a question has waited 15 seconds or a long task finishes. Off by default; an alert says only that it happened unless you turn `text` on |
+| `/muka webhook <https address>` / `/muka webhook test` / `/muka webhook text on` / `/muka webhook off` | Alerts to an address you choose (an ntfy topic, a Discord or Slack webhook, any https endpoint) when a question has waited 15 seconds or a long task finishes. Off by default; an alert says only that it happened unless you turn `text` on. It has its own switch: `/muka ping off` does not stop it |
 | `/muka memory on` / `/muka memory off` / `/muka memory` / `/muka memory search <words>` / `/muka memory clear` | Task memory: remembers each finished prompt's first words and the files it changed or read, per project, and gives a later prompt about the same thing one short note naming those files (off by default) |
-| `/muka wakes on` / `/muka wakes off` | The wake guard: a helper that has reported is not woken again by a command, timer or monitor it left running (on by default; a message from its starter still wakes it) |
+| `/muka wakes on` / `/muka wakes off` | The wake guard: a helper that has reported is not woken again by a command, timer or monitor it left running (on by default; a message from its starter, or one of its own helpers finishing, still wakes it) |
 | `/muka motion on` / `/muka motion off` | The panel's animations (on by default; also ✨ Motion on the Bridge) |
 | `/muka recap` / `/muka recap yesterday` | The day's finished prompts |
 | `/muka report` / `/muka report 14` | Efficiency over the last 7 (or up to 14) days, with suggestions |

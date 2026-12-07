@@ -121,7 +121,7 @@ test('/muka webhook sets it with the address as typed, shows only the host, and 
   expect(String(sent[0]!.body)).not.toMatch(/Shop|checkout|hunter2/)
 })
 
-test('/muka webhook text on adds the project and the words, with secrets masked; pings off silences it', async ($, on) => {
+test('/muka webhook text on adds the project and the words, with secrets masked; it has its own switch, apart from pings', async ($, on) => {
   const { sent } = engine(on, { webhook: NTFY, webhookText: true })
   await start($)
   await longTurn($, 'ship the checkout with password=hunter2', 300_000)
@@ -131,9 +131,14 @@ test('/muka webhook text on adds the project and the words, with secrets masked;
   expect(body).toContain('ship the checkout')
   expect(body).not.toContain('hunter2')
 
+  // Pings off stops the sound and the notification, not the webhook the owner set.
   await muka($, 'ping off')
   await longTurn($, 'another long one', 300_000)
-  expect(sent).toHaveLength(1)
+  expect(sent).toHaveLength(2)
+  // Its own switch stops it.
+  await muka($, 'webhook off')
+  await longTurn($, 'a third long one', 300_000)
+  expect(sent).toHaveLength(2)
 })
 
 test('/muka webhook test says whether it got through; /muka webhook off clears the address', async ($, on) => {
