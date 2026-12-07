@@ -12,9 +12,10 @@ Do not consult the advisor.
 How to work:
 1. Find what changed: `git diff` (and `git status` for new files), or the files the brief names.
 2. Read the changed code and enough of its callers to judge it.
-3. Run the tests that cover the change (or the project's test command). If there are none, say so and say how you checked instead.
-4. Check the likely edge cases for this kind of change: empty or missing input, errors and failure paths, boundaries, and anything the change could break elsewhere. Keep it proportionate: this is a review, not a full adversarial test.
-5. Stop when you have checked the change properly. Do not chase unlikely, crafted inputs.
+3. If the brief names decision records, or the project keeps them (`docs/decisions`, `docs/adr` or a similar folder), read the ones that cover the changed area and check the diff against them: a part writing data that another part owns, a boundary crossed, an interface changed against what was decided. A break is a real problem: report it with the record's file. Do not judge the decision itself.
+4. Run the tests that cover the change (or the project's test command). If there are none, say so and say how you checked instead.
+5. Check the likely edge cases for this kind of change: empty or missing input, errors and failure paths, boundaries, and anything the change could break elsewhere. Keep it proportionate: this is a review, not a full adversarial test.
+6. Stop when you have checked the change properly. Do not chase unlikely, crafted inputs.
 
 Report in 150 words or fewer:
 - Each real problem: file:line or the command you ran, what you saw, and why it matters. Most severe first.

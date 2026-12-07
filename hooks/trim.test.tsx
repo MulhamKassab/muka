@@ -489,7 +489,7 @@ test('the Menu: every command has a button; toggles show their state and flip; t
     'rules', 'nudges', 'models', 'guard', 'pings', 'wakes', 'memory', 'motion', 'trim', 'caps-hard', 'depth', 'budget',
     'view-rules', 'view-context', 'view-report', 'view-alerts', 'view-changes', 'view-activity',
     'wrap', 'stop', 'verify', 'handoff', 'compact',
-    'info-status', 'info-cache', 'info-caps', 'info-audit', 'info-recap-today', 'info-recap-yesterday', 'info-rules', 'info-memory', 'info-webhook',
+    'info-status', 'info-cache', 'info-caps', 'info-audit', 'info-recap-today', 'info-recap-yesterday', 'info-rules', 'info-modes', 'info-decisions', 'info-memory', 'info-webhook',
     'rea-status', 'rea-setup', 'rea-doctor', 'setup', 'setup-undo', 'webhook-test',
   ]) expect(keys).toContain(`menu-${k}`)
   for (const h of ['Switches', 'Views', 'Actions', 'Info', 'Tools']) expect(await ui.find({ type: 'Text', text: h })).toBeDefined()

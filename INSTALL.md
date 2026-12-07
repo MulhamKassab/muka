@@ -32,6 +32,7 @@ The person pasted the short prompt from the README. Do these steps in order and 
 | `/muka guard on` / `/muka guard off` | Ask before shell commands delete files (off by default) |
 | `/muka ping on` / `/muka ping off` | Sound, notification and phone push (on by default) |
 | `/muka webhook <https address>` / `/muka webhook test` / `/muka webhook off` | Alerts to an address you choose (an ntfy topic, a Discord or Slack webhook) when a question waits or a long task finishes (off by default; the only thing Muka sends over the network) |
+| `/muka decisions` / `/muka decisions <folder>` | The decision records Architecture mode keeps in a project's `docs/decisions` folder, and which are due for a second look |
 | `/muka memory on` / `/muka memory off` | Task memory: a later prompt about the same thing gets a short note naming the files an earlier one used (off by default) |
 | `/muka wakes on` / `/muka wakes off` | The wake guard: a helper that has reported is not woken again by work it left running (on by default) |
 | `/muka recap` | Today's finished prompts |
