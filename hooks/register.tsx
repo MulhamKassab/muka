@@ -4824,13 +4824,16 @@ export const LONG_REPORT_NOTE = 'Muka: ask helpers for reports of at most 150 wo
 /** A report over this many characters is called long (about 2k tokens). */
 export const LONG_REPORT = 8_000
 
-/** Whether a helper's brief is too thin for what it is asked to do: code-writing helpers need 200+ characters and a file-like token; an Explore, 100+ characters. */
+/** A brief that says outright that no files are involved has named its files: none. */
+const SAYS_NO_FILES = /\bfiles?\s*:\s*none\b|\bno files?\b|\b(?:do not|don't|never|without)\b[^.\n]{0,40}\bany files?\b/i
+
+/** Whether a helper's brief is too thin for what it is asked to do: code-writing helpers need 200+ characters and a file-like token (or the plain statement that there are no files); an Explore, 100+ characters. */
 export const isThinBrief = (type: string, prompt: string): boolean => {
   const p = prompt.trim()
   if (type === 'fork') return false
   if (type === 'Explore') return p.length < 100
   if (READERS.has(type)) return false
-  return p.length < 200 || !/[\\/]|\b[\w-]+\.[A-Za-z][A-Za-z0-9]{1,5}\b/.test(p)
+  return p.length < 200 || !(/[\\/]|\b[\w-]+\.[A-Za-z][A-Za-z0-9]{1,5}\b/.test(p) || SAYS_NO_FILES.test(p))
 }
 
 /** A rule note for whoever started a helper: Main hears it on its next tool result, a helper on its own next step. */
@@ -6148,7 +6151,8 @@ export const register: Register = on => {
           const remembered = await recallMemory($, e.text).catch(() => undefined)
           if (remembered) extra.push(remembered)
         }
-        if (ruleOn('large') && !largeSent && looksLarge(e.text)) {
+        // Only a prompt of yours: a background-task notice is long, and would use the one send up.
+        if (ruleOn('large') && !largeSent && !isInjected(e.text) && looksLarge(e.text)) {
           largeSent = true
           extra.push(`Muka: this looks like a large task. The full steps from the coordination rules:
 

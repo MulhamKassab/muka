@@ -94,6 +94,18 @@ test('thin briefs: code-writing helpers need 200 characters and a file-like toke
   expect(isThinBrief('fork', 'p')).toBe(false)
 })
 
+test('a brief that says no files are involved is not thin for naming none', () => {
+  const noFiles =
+    'Objective: start one background timer and hand back at once, for a check of the wake guard. Files: none. Do not read or change any files. Known: the report only arrives through the handback. Done when it is handed back within seconds. Output: one sentence.'
+  expect(noFiles.length).toBeGreaterThan(200)
+  expect(isThinBrief('general-purpose', noFiles)).toBe(false)
+  expect(isThinBrief('builder', `${'Run the whole suite and tell me what fails, in 150 words. '.repeat(4)}No files to change.`)).toBe(false)
+  expect(isThinBrief('general-purpose', `${'Research which queue fits this job and say why in 150 words. '.repeat(4)}Do not touch any files.`)).toBe(false)
+  // Saying so does not excuse a short brief, and a long one that neither names a file nor says there are none is still thin.
+  expect(isThinBrief('general-purpose', 'Files: none. Do it.')).toBe(true)
+  expect(isThinBrief('general-purpose', 'Make the mailer send the welcome message when someone signs up, retry three times when it fails, and log every attempt so we can see what happened later. Reply in 150 words, e.g. Changed.')).toBe(true)
+})
+
 test('trim modes: the stored boolean maps to on/off, nothing to auto; the button cycles auto, on, off; the thresholds', () => {
   expect(trimModeOf(true)).toBe('on')
   expect(trimModeOf(false)).toBe('off')
