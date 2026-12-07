@@ -87,6 +87,9 @@ test('thin briefs: code-writing helpers need 200 characters and a file-like toke
   expect(isThinBrief('general-purpose', 'short')).toBe(true)
   expect(isThinBrief('Explore', 'x'.repeat(99))).toBe(true)
   expect(isThinBrief('Explore', 'x'.repeat(100))).toBe(false)
+  // The researcher reads and writes one findings file: the same floor as an Explore, and no file name asked for.
+  expect(isThinBrief('researcher', 'x'.repeat(99))).toBe(true)
+  expect(isThinBrief('researcher', 'x'.repeat(100))).toBe(false)
   // Readers other than Explore and forks are not checked.
   expect(isThinBrief('reviewer', 'p')).toBe(false)
   // web-fetch only reads a page: a URL and a question are a whole brief.
@@ -670,4 +673,19 @@ test('web-fetch only reads: its brief goes as written (no sub-master rules) and 
   // A builder still gets the short rules.
   await spawn($, 'builder')
   expect(prompts.at(-1)).toContain("Muka (the user's coordination rules)")
+})
+
+test('the researcher reads and writes its findings: its brief goes as written, and a short one is called thin', async ($, on) => {
+  const { prompts } = engine(on)
+  await start($)
+  await muka($, 'rule size off')
+  await $.turn.start({ turnId: 'a', text: 'go' } as never)
+  const ask = 'Read the docs of the three queue libraries we shortlisted, compare what each promises about delivery and what it costs to run, save the comparison and report the conclusion.'
+  await spawn($, 'researcher', { prompt: ask, model: 'sonnet' })
+  // It starts no helpers and writes no code: no sub-master rules and no mode lines ride on its brief.
+  expect(prompts.at(-1)).toBe(ask)
+  expect(await notes($)).toEqual([])
+  await spawn($, 'researcher', { prompt: 'compare the queues', model: 'sonnet' })
+  expect(prompts.at(-1)).toBe('compare the queues')
+  expect(await notes($)).toContain(THIN_BRIEF_NOTE)
 })
