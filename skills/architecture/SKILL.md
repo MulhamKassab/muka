@@ -48,6 +48,8 @@ Keep only the attributes that matter here. A one-database, one-host app rarely n
 
 Each part has one reason to change. If two parts always change together, merge them. A plain-text list or a small Mermaid diagram is enough.
 
+For a costly or one-way decision, a boundary that matters gets a check that fails when it is crossed: a test, a lint rule, an import ban, a schema test. Prose is followed while someone remembers it; a failing check is noticed every time. Name the check here, and say so plainly when none can be written.
+
 ## 5. Data model and ownership
 
 - List the main entities and which part owns each (the only part that writes it).
@@ -77,7 +79,7 @@ Give at least two real options, including the plainest one. For each: what it is
 
 ## 9. Record the decision
 
-A costly or one-way decision gets a record: one file per decision, short enough to read in a minute. Muka reads the heading and the five lines under it, so keep their names:
+A costly or one-way decision gets a record: one file per decision, short enough to read in a minute. Muka reads the heading and the lines under it, so keep their names:
 
 ```markdown
 # 0004: Sessions live in Postgres, not Redis
@@ -85,6 +87,7 @@ A costly or one-way decision gets a record: one file per decision, short enough 
 - Date: 2026-12-07
 - Status: accepted
 - Reversibility: one-way
+- Enforced by: `tests/sessions.test.ts`
 - Revisit when: more than 500 people signed in at once, or a session read slower than 20 ms
 - Revisit by: 2027-06-01
 
@@ -100,12 +103,14 @@ What gets easier, what gets harder, and how to undo it.
 
 - **Status:** `accepted`, or `replaced by 0007` once a later record takes its place. Never rewrite an old decision into a new one: write a new record and change only the old one's Status line.
 - **Reversibility:** `costly` or `one-way`.
+- **Enforced by:** what fails when the decision is broken: a test, a lint rule or a command, with each file's path from the repository root in backticks. Write `review only` when nothing can check it, so that is a stated choice and not an omission. Muka lists the records kept by review only, and says when a named file is gone.
+- **Changing a file named there:** adding to it, or changing it so that it stays as strict, is ordinary work. Loosening or removing what it checks changes the decision: do that only when the user asked for it, and say in your final message what changed in it and why. When the check fails, fix the code. With Architecture mode on, Muka holds the first edit of such a file in a chat and names the record; the same call again goes through.
 - **Revisit when:** the concrete signal that would reopen it (a number, a team change, a cost).
 - **Revisit by:** a date to look again even if the signal never comes. Optional, but Muka can only report a record as due by this date.
 
 ## 10. Smallest slice first
 
-Name the thinnest end-to-end piece that proves the design works (one flow through every part that matters). State how you will know it worked. Build that before the rest.
+Name the thinnest end-to-end piece that proves the design works (one flow through every part that matters). State how you will know it worked. Build that before the rest. The check named under "Enforced by" is part of the slice: write it with the first code it guards, and see it fail once before it passes.
 
 ## Output shape
 
@@ -119,7 +124,7 @@ Produce exactly these headings, in order. Small work uses one to three lines eac
 6. **Interfaces and failure behaviour**
 7. **Options** (at least two) and **Pick**
 8. **Risks** (failure modes, limits, security and privacy, migration and rollback)
-9. **Decision record** (the path of the file you wrote, or "none: easy to undo")
+9. **Decision record** (the path of the file you wrote and what enforces it, or "none: easy to undo")
 10. **First slice**
 11. **Left out on purpose**
 
@@ -141,6 +146,7 @@ Produce exactly these headings, in order. Small work uses one to three lines eac
 - Is failure behaviour stated for each boundary?
 - Is there a rollback or a stated reason none is needed?
 - Is there a record file for a costly or one-way decision, with its Status, Reversibility and Revisit when lines?
+- Does the record name what enforces it, or say `review only`, and does the named check exist and run?
 - Is the first slice small enough to build in one sitting or one short branch?
 - Is the design the simplest one that meets the forces?
 - Did I write to the right place, without overwriting anything?

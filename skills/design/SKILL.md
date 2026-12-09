@@ -141,6 +141,9 @@ Code that builds is not a screen that was looked at.
 
 - Run it. View it at about 390px and 1440px wide, plus any width the owner complained about, and narrow it to 320px to catch overflow.
 - Let the fonts and pictures finish loading, then check light and dark.
+- Measure the floors of part 6 instead of judging them by eye. `floors.js`, in this skill's folder, runs inside the page: read it once and run its whole text through your browser tool's script runner. That defines `mukaFloors()` and returns the first result; after each change of width or theme, run `mukaFloors()` again (after a reload, paste it again). Run it at 320, 390 and 1440 wide, in light and in dark where the product has both. It reports sideways overflow, text size, contrast, target size, input size on a phone, image sizes, heading order, names and labels of controls, and zoom, each with the elements at fault, and a `notMeasured` list.
+- `pass: false` is work still to do. A deliberate exception (a brand mark, a wide data table that scrolls on purpose) is passed as `mukaFloors({ allow: ['.brand-mark'] })` and named in your report with its reason. A page with nothing on it fails, so a pass means something was measured.
+- The script sees only what is on screen and only what a number covers. The next four lines are still yours.
 - Walk the states from part 5 with the awkward data from part 3.
 - Go through it with the keyboard alone: order, visible focus, Escape.
 - Slow the animations down several times over and watch for a wrong starting point or two states overlapping.
@@ -156,9 +159,9 @@ Any "no" is work still to do:
 3. Has every reachable state been built and seen?
 4. Is the content real, and are the stand-ins listed?
 5. Can you name the element that wins?
-6. Are the floors met, and have you said what you did not measure?
+6. Did `floors.js` pass at each width and theme, and have you said what it could not measure and what you did not?
 
-Report in three lines: **Decision** (the main choice and why), **Changed** (files and screens), **Not verified** (what was not rendered, measured or tested).
+Report in three lines: **Decision** (the main choice and why), **Changed** (files and screens), **Not verified** (what was not rendered, measured or tested, the script's `notMeasured` list included, and any exception you allowed).
 
 ## 12. When asked to review, not build
 
@@ -174,3 +177,5 @@ This text was written for Muka. Before writing it, the ideas in these public ski
 - ThinkUI: https://github.com/Dionisselami/thinkui
 - UI UX Pro Max: https://github.com/nextlevelbuilder/ui-ux-pro-max-skill
 - Taste Skill: https://github.com/Leonxlnx/taste-skill
+
+The floors script (9 December 2026) is Muka's own code. The idea of a check that can fail, in place of a question answered by looking, was studied in Impeccable (https://github.com/pbakaus/impeccable) and in axe-core's published rules; none of their rules, code or wording is used.

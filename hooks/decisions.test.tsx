@@ -1,10 +1,17 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { decisionBrief, decisionDue, decisionsNote, isDecisionPath, isStructuralPath, noRecordNote, parseDecision, structuralCommand } from './register'
+import { decisionBrief, decisionDue, decisionsNote, guardNote, guardsOf, HOLD_DENY, isDecisionPath, isStructuralPath, noRecordNote, parseDecision, reviewOnly, structuralCommand } from './register'
 
 type Body = Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>
 type Engine = Parameters<Body>[0]
 type On = Parameters<Body>[1]
+
+const PANE = {
+  plugin: 'muka',
+  component: 'Pane',
+  requestId: 'muka',
+  props: { title: 'Muka', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+} as const
 
 const BRIEF = 'Review the mailer in src/mailer.ts and its tests in src/mailer.test.ts. Known: the queue in src/queue.ts already works. Done when the tests pass. Reply with Changed, Tested and Open issues in at most 150 words, and nothing else at all.'
 
@@ -36,8 +43,30 @@ const REPLACED = `# 0003: Mail through the request
 - Revisit by: 2001-01-01
 `
 
-/** Two repositories outside the chat's folder: shop keeps decision records, plain keeps none. */
+// A record that names what keeps it true: a test, a command, and a file that is no longer there.
+const LAYERS = `# 0001: The web layer never reads the database
+
+- Date: 2026-12-09
+- Status: accepted
+- Reversibility: costly
+- Enforced by: \`tests/arch.test.ts\`, \`npm run lint\`, \`rules/gone.js\`
+- Revisit when: a second database
+`
+const LAYERS_OLD = `# 0002: Mail through the request
+
+- Status: replaced by 0003
+- Reversibility: costly
+- Enforced by: \`tests/mail.test.ts\`
+`
+
+/** Repositories outside the chat's folder: shop keeps decision records, plain keeps none, layered names what enforces its record. */
 const FILES: Record<string, string> = {
+  'D:/apps/layered/.git/HEAD': 'ref: refs/heads/main',
+  'D:/apps/layered/docs/decisions/0001-web-never-reads-db.md': LAYERS,
+  'D:/apps/layered/docs/decisions/0002-mail-in-request.md': LAYERS_OLD,
+  'D:/apps/layered/tests/arch.test.ts': 'test()',
+  'D:/apps/layered/tests/mail.test.ts': 'test()',
+  'D:/apps/layered/src/web.ts': 'export {}',
   'D:/apps/shop/.git/HEAD': 'ref: refs/heads/main',
   'D:/apps/shop/docs/decisions/0001-sessions-in-postgres.md': RECORD,
   'D:/apps/shop/docs/decisions/0002-mail-queue.md': MADR,
@@ -162,6 +191,70 @@ test('a record is read from the lines the skill writes, from a heading-and-value
   expect(e.status).toBe('accepted')
 })
 
+test('Enforced by: the files it names, and which records are kept by review only', () => {
+  expect(guardsOf('`tests/arch.test.ts`, `npm run lint`, `./eslint.config.js`')).toEqual(['tests/arch.test.ts', 'eslint.config.js'])
+  // Without backticks a word needs a folder in it to be a file: "Node.js" and "e.g." are not.
+  expect(guardsOf('the test in tests/arch.test.ts, on Node.js, e.g. in CI')).toEqual(['tests/arch.test.ts'])
+  expect(guardsOf('review only')).toEqual([])
+  expect(guardsOf('`a/b.ts`, `A/B.ts`, `c\\d.ts`')).toEqual(['a/b.ts', 'c/d.ts'])
+  const named = parseDecision('0001-web-never-reads-db.md', LAYERS)
+  expect(named.enforcedBy).toBe('`tests/arch.test.ts`, `npm run lint`, `rules/gone.js`')
+  expect(named.guards).toEqual(['tests/arch.test.ts', 'rules/gone.js'])
+  expect(reviewOnly(named)).toBe(false)
+  // A costly or one-way record in force with no line, or one that says so, is kept by review only.
+  expect(reviewOnly(parseDecision('0001-a.md', RECORD))).toBe(true)
+  expect(reviewOnly(parseDecision('0001-a.md', RECORD.replace('- Status: accepted', '- Status: accepted\n- Enforced by: review only')))).toBe(true)
+  // One that is replaced, or has no size given, is not counted.
+  expect(reviewOnly(parseDecision('0003-c.md', REPLACED))).toBe(false)
+  expect(reviewOnly(parseDecision('0002-b.md', MADR))).toBe(false)
+  expect(guardNote('tests/arch.test.ts', [named], 'docs/decisions')).toBe(
+    'Muka held this edit once: tests/arch.test.ts enforces decision 0001 (docs/decisions/0001-web-never-reads-db.md). Adding to it, or changing it so that it stays as strict, is ordinary work: make the same call again. Loosening or removing what it checks changes the decision itself: do that only if the user asked for it, and say in your final message what changed in it and why.',
+  )
+})
+
+test('the first edit of a file that enforces a record is held once, the second goes through, and both are listed', async ($, on) => {
+  engine(on)
+  await start($)
+  const first = (await edit($, 'D:\\apps\\layered\\tests\\arch.test.ts')) as { deny?: string }
+  expect(first.deny).toMatch(/^Muka held this edit once: tests\/arch\.test\.ts enforces decision 0001 \(docs\/decisions\/0001-web-never-reads-db\.md\)/)
+  expect(first.deny!.startsWith(HOLD_DENY)).toBe(true)
+  const second = (await edit($, 'D:\\apps\\layered\\tests\\arch.test.ts')) as { deny?: string }
+  expect(second.deny).toBeUndefined()
+  expect(((await edit($, 'D:\\apps\\layered\\tests\\arch.test.ts')) as { deny?: string }).deny).toBeUndefined()
+  // A helper's edit of the same file is not held again; another file of the project never is.
+  expect(((await edit($, 'D:\\apps\\layered\\src\\web.ts')) as { deny?: string }).deny).toBeUndefined()
+  // A file a replaced record names is free, and so is a named file that does not exist yet (the test being written).
+  expect(((await edit($, 'D:\\apps\\layered\\tests\\mail.test.ts')) as { deny?: string }).deny).toBeUndefined()
+  expect(((await $.tool.call({ tool: 'Write', file_path: 'D:\\apps\\layered\\rules\\gone.js', content: 'x' } as never)) as { deny?: string }).deny).toBeUndefined()
+  // Alerts: the hold and the change, once each, and no generic "was denied" line (the list shows a path by its file name).
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-notes' })
+  expect(await ui.find({ type: 'Text', text: /An edit of arch\.test\.ts was held once: it enforces decision 0001/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Main: arch\.test\.ts was changed: it enforces decision 0001, so check it is still as strict/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /was denied: Muka held/ }).catch(() => undefined)).toBeUndefined()
+  await ui.unmount()
+})
+
+test('with Architecture mode off no edit is held', async ($, on) => {
+  engine(on, {})
+  await start($)
+  expect(((await edit($, 'D:\\apps\\layered\\tests\\arch.test.ts')) as { deny?: string }).deny).toBeUndefined()
+})
+
+test('/muka decisions shows what enforces each record, a named file that is missing, and the review-only count', async ($, on) => {
+  engine(on)
+  await start($)
+  const text = String((await muka($, 'decisions D:\\apps\\layered')).text)
+  expect(text).toMatch(/layered · D:\/apps\/layered\/docs\/decisions · 2 on record\n/)
+  expect(text).toMatch(/- 0001 The web layer never reads the database · accepted · costly · revisit when: a second database · enforced by: `tests\/arch\.test\.ts`, `npm run lint`, `rules\/gone\.js` · MISSING: rules\/gone\.js\n/)
+  // A replaced record's files are not checked.
+  expect(text).toMatch(/- 0002 Mail through the request · replaced by 0003 · costly · enforced by: `tests\/mail\.test\.ts`\n/)
+  const shop = String((await muka($, 'decisions D:\\apps\\shop')).text)
+  expect(shop).toMatch(/· 4 on record, 1 due, 1 kept by review only\n/)
+  expect(shop).toMatch(/- 0001 Sessions live in Postgres, not Redis [^\n]* · DUE · review only\n/)
+  expect(shop).toMatch(/Review only means a costly or one-way record names no test, rule or command under "Enforced by"/)
+})
+
 test('due needs a Revisit by date that has passed and a status still in force', () => {
   const now = Date.UTC(2026, 11, 7)
   const rec = parseDecision('0001-a.md', RECORD)
@@ -222,7 +315,7 @@ test('the texts: the log note, the missing-record note, the line a reviewer gets
     'Muka: the last prompt changed schema.prisma (data model) and ran a migration command, and no decision record was read or written in this chat. If that is costly or one-way to undo (`muka:architecture`, step 1), write the record now in D:/apps/plain/docs/decisions; if it is easy to undo, or a record already covers it, say so in one line and go on.',
   )
   expect(decisionBrief([{ dir: 'D:/apps/shop/docs/decisions', count: 4 }])).toBe(
-    'Decision records: D:/apps/shop/docs/decisions (4 on record). Read the ones that cover the changed area and check the diff against them: a part writing data that another part owns, a boundary crossed, an interface changed against what was decided. Report each as a problem and name the record\'s file.',
+    'Decision records: D:/apps/shop/docs/decisions (4 on record). Read the ones that cover the changed area and check the diff against them: a part writing data that another part owns, a boundary crossed, an interface changed against what was decided. Where the diff changes a file a record names under "Enforced by", check that it still enforces the record. Report each as a problem and name the record\'s file.',
   )
 })
 

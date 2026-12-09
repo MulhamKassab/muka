@@ -5141,7 +5141,19 @@ const checkModes = async ($: EngineInterface, agentId: string | undefined, who: 
 // architecture skill. See docs/decisions/0001 in Muka's repository.
 
 /** One decision record, as far as its file could be read. */
-export type Decision = { file: string; id: string; title: string; status: string; reversibility: string; revisitWhen: string; revisitBy?: string; date?: string }
+export type Decision = {
+  file: string
+  id: string
+  title: string
+  status: string
+  reversibility: string
+  revisitWhen: string
+  revisitBy?: string
+  date?: string
+  /** The "Enforced by" line as written, and the files it names (as written, relative to the repository). */
+  enforcedBy?: string
+  guards?: string[]
+}
 
 /** The folders a project may keep its records in; the first that holds one wins. */
 export const DECISION_DIRS = ['docs/decisions', 'docs/adr', 'docs/adrs', 'doc/adr', 'docs/architecture/decisions', 'adr', 'decisions']
@@ -5167,6 +5179,24 @@ const fieldOf = (text: string, name: string): string => {
   return clip(clean(((line ?? head)?.[1] ?? '').replace(/\*\*/g, '')), 160)
 }
 
+/**
+ * The files an "Enforced by" line names: what sits in backticks, or a bare word with a
+ * folder in it. A command (`npm run lint`) or "review only" names no file.
+ */
+export const guardsOf = (value: string): string[] => {
+  const ticked = [...value.matchAll(/`([^`]+)`/g)].map(m => m[1] ?? '')
+  const words = ticked.length > 0 ? ticked : value.split(/[\s,;]+/).filter(w => w.includes('/'))
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const w of words) {
+    const p = slash(w.trim()).replace(/^\.\//, '').replace(/[.,;:)]+$/, '')
+    if (!/^[\w@.-]+(?:\/[\w@.-]+)*\.[A-Za-z][\w]{0,7}$/.test(p) || seen.has(p.toLowerCase())) continue
+    seen.add(p.toLowerCase())
+    out.push(p)
+  }
+  return out.slice(0, 6)
+}
+
 /** A record's file read into its parts. A file with nothing readable is still a record, listed by its name. */
 export const parseDecision = (file: string, raw: string): Decision => {
   const text = raw.slice(0, 6000).replace(/\r\n?/g, '\n')
@@ -5177,6 +5207,7 @@ export const parseDecision = (file: string, raw: string): Decision => {
   const iso = (v: string): string | undefined => /\b\d{4}-\d{2}-\d{2}\b/.exec(v)?.[0]
   const revisitBy = iso(fieldOf(text, '(?:Revisit|Review)[ \\t]+by'))
   const date = iso(fieldOf(text, 'Date'))
+  const enforcedBy = fieldOf(text, 'Enforced[ \\t]+by')
   return {
     file,
     id: fileNo ?? numbered?.[1] ?? '',
@@ -5186,6 +5217,7 @@ export const parseDecision = (file: string, raw: string): Decision => {
     revisitWhen: fieldOf(text, 'Revisit[ \\t]+when'),
     ...(revisitBy ? { revisitBy } : {}),
     ...(date ? { date } : {}),
+    ...(enforcedBy ? { enforcedBy, guards: guardsOf(enforcedBy) } : {}),
   }
 }
 
@@ -5197,6 +5229,26 @@ export const decisionDue = (d: Decision, now: number): boolean => {
   const at = Date.parse(d.revisitBy + 'T00:00:00Z')
   return Number.isFinite(at) && at <= now
 }
+
+/** Still in force: not replaced, rejected or withdrawn. */
+const inForce = (d: Decision): boolean => !DECISION_OVER.test(d.status)
+
+/** Kept true by nothing a computer runs: a costly or one-way record in force that names no test, rule or command. */
+export const reviewOnly = (d: Decision): boolean =>
+  inForce(d) && /costly|one-way/.test(d.reversibility) && (!d.enforcedBy || /^review only\b/i.test(d.enforcedBy))
+
+/** The start of the refusal that holds the first edit of a file a record names under "Enforced by". */
+export const HOLD_DENY = 'Muka held this edit once'
+
+/** What the held call is told. */
+export const guardNote = (file: string, records: Decision[], dir: string): string =>
+  HOLD_DENY +
+  ': ' +
+  file +
+  ' enforces ' +
+  (records.length === 1 ? 'decision ' : 'decisions ') +
+  records.map(d => (d.id ? d.id + ' (' + dir + '/' + d.file + ')' : dir + '/' + d.file)).join(' and ') +
+  '. Adding to it, or changing it so that it stays as strict, is ordinary work: make the same call again. Loosening or removing what it checks changes the decision itself: do that only if the user asked for it, and say in your final message what changed in it and why.'
 
 /**
  * A file whose change is a structural one: the kind ('data model', 'migration',
@@ -5253,7 +5305,7 @@ export const noRecordNote = (items: { label: string; kind: string }[], dir: stri
 
 /** The lines a reviewer gets when the projects it reviews keep decision records. */
 export const decisionBrief = (logs: { dir: string; count: number }[]): string =>
-  'Decision records: ' + logs.map(l => l.dir + ' (' + l.count + ' on record)').join(', ') + ". Read the ones that cover the changed area and check the diff against them: a part writing data that another part owns, a boundary crossed, an interface changed against what was decided. Report each as a problem and name the record's file."
+  'Decision records: ' + logs.map(l => l.dir + ' (' + l.count + ' on record)').join(', ') + ". Read the ones that cover the changed area and check the diff against them: a part writing data that another part owns, a boundary crossed, an interface changed against what was decided. Where the diff changes a file a record names under \"Enforced by\", check that it still enforces the record. Report each as a problem and name the record's file."
 
 type DecisionLog = { root: string; name: string; dir: string | undefined; list: Decision[] }
 
@@ -5269,8 +5321,11 @@ const decisionTouched = new Set<string>()
 /** This prompt's structural changes, and the ones already told in this chat. */
 const structuralNow = new Map<string, { label: string; kind: string; root?: string }>()
 const recordNoted = new Set<string>()
+/** Files that enforce a record: how many edits of each this chat has tried (the first is held). */
+const guardTries = new Map<string, number>()
 
 const resetDecisions = (): void => {
+  guardTries.clear()
   rootCache.clear()
   seenRoots.clear()
   decisionLogs.clear()
@@ -5342,6 +5397,37 @@ const logOf = async ($: EngineInterface, root: string): Promise<DecisionLog> => 
   return log
 }
 
+/**
+ * An edit about to run: when its file enforces a record that is in force, the first try in this
+ * chat is held (the text to refuse it with) and the second goes through; both are listed in Alerts.
+ * A file that does not exist yet is the enforcing test being written, and is not held.
+ */
+const holdGuard = async ($: EngineInterface, who: string, path: string | undefined): Promise<string | undefined> => {
+  if (!path || isScratchPath(path) || isDecisionPath(path)) return undefined
+  const root = await rootOf($, dirOf(path))
+  if (!root) return undefined
+  const full = slash(path)
+  if (!full.toLowerCase().startsWith(root.toLowerCase() + '/')) return undefined
+  const rel = full.slice(root.length + 1)
+  const log = await logOf($, root)
+  const by = log.list.filter(d => inForce(d) && (d.guards ?? []).some(g => g.toLowerCase() === rel.toLowerCase()))
+  if (by.length === 0 || !log.dir) return undefined
+  const exists = await Promise.resolve()
+    .then(() => $.fs.exists(full))
+    .catch(() => true)
+  if (exists === false) return undefined
+  const key = full.toLowerCase()
+  const tries = (guardTries.get(key) ?? 0) + 1
+  guardTries.set(key, tries)
+  const which = by.map(d => d.id || d.file).join(', ')
+  if (tries === 1) {
+    await addNotice($, 'risky', who, 'An edit of ' + rel + ' was held once: it enforces decision ' + which).catch(() => undefined)
+    return guardNote(rel, by, log.dir)
+  }
+  if (tries === 2) await addNotice($, 'risky', who, rel + ' was changed: it enforces decision ' + which + ', so check it is still as strict').catch(() => undefined)
+  return undefined
+}
+
 /** The log line for a project, the first time this chat meets it; undefined when told already or when it keeps no records. */
 const tellDecisions = async ($: EngineInterface, root: string): Promise<string | undefined> => {
   const key = root.toLowerCase()
@@ -5401,7 +5487,8 @@ const decisionLine = (d: Decision, now: number): string =>
   (d.reversibility ? ' · ' + d.reversibility : '') +
   (d.revisitWhen ? ' · revisit when: ' + d.revisitWhen : '') +
   (d.revisitBy ? ' · by ' + d.revisitBy : '') +
-  (decisionDue(d, now) ? ' · DUE' : '')
+  (decisionDue(d, now) ? ' · DUE' : '') +
+  (reviewOnly(d) ? ' · review only' : d.enforcedBy ? ' · enforced by: ' + clip(d.enforcedBy, 90) : '')
 
 /** /muka decisions [folder]: the records of the named project, or of every project this chat has touched. */
 const decisionsCommand = async ($: EngineInterface, arg: string): Promise<string> => {
@@ -5435,10 +5522,21 @@ const decisionsCommand = async ($: EngineInterface, arg: string): Promise<string
       continue
     }
     const due = log.list.filter(d => decisionDue(d, now)).length
-    out.push(log.name + ' · ' + root + '/' + log.dir + ' · ' + log.list.length + ' on record' + (due > 0 ? ', ' + due + ' due' : ''))
-    for (const d of log.list) out.push(decisionLine(d, now))
+    const loose = log.list.filter(reviewOnly).length
+    out.push(log.name + ' · ' + root + '/' + log.dir + ' · ' + log.list.length + ' on record' + (due > 0 ? ', ' + due + ' due' : '') + (loose > 0 ? ', ' + loose + ' kept by review only' : ''))
+    for (const d of log.list) {
+      // A file a record names that is no longer there enforces nothing.
+      const missing: string[] = []
+      for (const g of inForce(d) ? (d.guards ?? []) : []) {
+        const has = await Promise.resolve()
+          .then(() => $.fs.exists(root + '/' + g))
+          .catch(() => true)
+        if (has === false) missing.push(g)
+      }
+      out.push(decisionLine(d, now) + (missing.length > 0 ? ' · MISSING: ' + missing.join(', ') : ''))
+    }
   }
-  out.push('Due means the "Revisit by" date has passed; a record with no "Revisit by" date is never reported as due. Muka only reads these files: the architecture skill says how to write one.')
+  out.push('Due means the "Revisit by" date has passed; a record with no "Revisit by" date is never reported as due. Review only means a costly or one-way record names no test, rule or command under "Enforced by". Muka only reads these files: the architecture skill says how to write one.')
   return out.join('\n')
 }
 
@@ -6811,7 +6909,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
   }).catch(($, e, next) => next(e))
 
   // Observe every tool call: each agent's current step, failures, denials,
-  // risky commands, files changed. Never changes or refuses the call.
+  // risky commands, files changed. Never changes the call. This hook itself refuses one thing only:
+  // the first edit in a chat of a file that enforces a decision record (holdGuard), in Architecture mode.
   on('tool.call', async ($, e, next) => {
     let recorded = false
     let who = 'Main'
@@ -6847,9 +6946,18 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     // A skill the Skill tool loads is expanded inside this call: it is the caller's, counted below.
     const isSkillCall = e.tool === 'Skill'
     if (isSkillCall) skillCalls += 1
+    // Architecture mode: the first edit in this chat of a file that enforces a decision record is held once.
+    let held: string | undefined
+    try {
+      if (modesOn.includes('architecture') && (e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit' || e.tool === 'MultiEdit')) {
+        held = await holdGuard($, who, str(args.file_path) ?? str(args.notebook_path))
+      }
+    } catch {
+      // Best effort: a record that cannot be read holds nothing.
+    }
     let ran: Awaited<ReturnType<typeof next>>
     try {
-      ran = await next(e)
+      ran = held === undefined ? await next(e) : ({ deny: held } as Awaited<ReturnType<typeof next>>)
     } finally {
       if (isSkillCall) skillCalls -= 1
     }
@@ -6973,8 +7081,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       const label = stepLabel(e.tool, args)
       if (ran.deny !== undefined) {
         await markStep($, e.agentId, e.tool_use_id, 'denied')
-        // The guard lists its own blocks.
-        if (!ran.deny.startsWith(GUARD_DENY)) await addNotice($, 'denied', who, `${label} was denied: ${ran.deny}`)
+        // The guard lists its own blocks, and so does the hold on a file that enforces a record.
+        if (!ran.deny.startsWith(GUARD_DENY) && !ran.deny.startsWith(HOLD_DENY)) await addNotice($, 'denied', who, `${label} was denied: ${ran.deny}`)
       } else if (ran.isError === true) {
         await markStep($, e.agentId, e.tool_use_id, 'error')
         await addNotice($, 'error', who, `${label} failed`)

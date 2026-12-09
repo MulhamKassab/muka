@@ -3,6 +3,7 @@
 - Date: 2026-12-09
 - Status: accepted
 - Reversibility: easy
+- Enforced by: `hooks/rules.test.tsx`, `hooks/updates.test.tsx`
 - Revisit when: a rule is added that has no reason in its text, the always-sent rules pass 4,128 characters, or `Muka problem:` lines turn out to be missed or raised by accident
 - Revisit by: 2027-03-01
 

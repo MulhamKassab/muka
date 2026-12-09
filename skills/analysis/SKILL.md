@@ -35,13 +35,14 @@ Say the size in one line.
 1. **Actors.** Who uses it or is affected (users, admins, other systems). For each: what they are trying to get done.
 2. **Today.** What happens now, step by step, including workarounds. If it does not exist yet, say "new".
 3. **Data.** What data is involved, where it comes from, who may see or change it, and its rules (required, unique, allowed values, retention).
-4. **Functional requirements.** Numbered statements a test could check. Form: "When <actor> does <action>, the system <result>."
-5. **Quality requirements.** Speed, volume, availability, security, cost, with numbers. If no number is known, write an assumption with a proposed number.
-6. **Edge and error cases.** Empty, duplicate, too large, no permission, offline or timeout, concurrent edits, bad input. List what should happen in each.
+4. **Functional requirements.** Statements a test could check, each on its own line starting with its id: `R1`, `R2`. Form: "R1: When <actor> does <action>, the system <result>."
+5. **Quality requirements.** Speed, volume, availability, security, cost, with numbers, each starting with its id: `Q1`, `Q2`. If no number is known, write an assumption with a proposed number.
+6. **Edge and error cases.** Empty, duplicate, too large, no permission, offline or timeout, concurrent edits, bad input. List what should happen in each. Where a requirement depends on two or more conditions, write a decision table: a column per condition, a row per combination, and a last column headed **Outcome** (`any` in a cell means the condition does not matter). A combination with no row is a gap, and two rows that cover the same case with different outcomes are a conflict: each one becomes an open question with a recommended answer.
 7. **Out of scope.** What this will not do, so the boundary is explicit.
 8. **Assumptions.** Each one marked, with what changes if it is wrong.
 9. **Open questions.** Each with a recommended answer and why.
-10. **Acceptance criteria.** The checks that say it is done, each tied to a requirement number.
+10. **Acceptance criteria.** The checks that say it is done, each starting with its id and the requirements it checks: "AC1 (R1, Q2): ...". Every requirement needs at least one.
+11. **Check the coverage.** For a Feature or larger, run the script beside this skill on the analysis: `node "<this skill's folder>/coverage.cjs" "<file>"`, or pipe the text in with `-` in place of the file when the analysis is only in the chat. It reads the ids and the decision tables and fails on a requirement no criterion checks, a criterion tied to nothing, a quality requirement with no number, a placeholder, and a table with a gap, a conflict or an uncovered case. Fix what it reports and run it again; it changes nothing itself. If node is not available, do the same check by hand and say so.
 
 ## Part B: analyse an existing system
 
@@ -63,13 +64,13 @@ Use these headings, in order. Small work gets one to three lines each; write "no
 2. **Actors and goals**
 3. **Today**
 4. **Data and rules**
-5. **Functional requirements** (numbered, testable)
-6. **Quality requirements** (with numbers)
-7. **Edge and error cases**
+5. **Functional requirements** (R1, R2: testable)
+6. **Quality requirements** (Q1, Q2: with numbers)
+7. **Edge and error cases** (with a decision table where conditions combine)
 8. **Out of scope**
 9. **Assumptions**
 10. **Open questions** (each with a recommended answer)
-11. **Acceptance criteria**
+11. **Acceptance criteria** (AC1 (R1): each tied to its requirements, and the result of the coverage check)
 12. **Evidence** (files, lines, user quotes)
 
 **For an existing system:**
@@ -95,6 +96,7 @@ Use these headings, in order. Small work gets one to three lines each; write "no
 - Did I choose the entry point and the size, and say so?
 - Is every claim cited, or labelled as inferred or assumed?
 - Are requirements testable, and do quality requirements have numbers?
+- For a Feature or larger: did `coverage.cjs` pass, and did I say so (or say that it could not run)?
 - Does every open question have a recommended answer?
 - Did I ask the user only what the material could not answer?
 - Is there an explicit out-of-scope and a "could not determine" list?
