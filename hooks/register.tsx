@@ -46,7 +46,7 @@ export const RULES: Rule[] = [
     text: [
       '## Size every task first',
       '',
-      'Before starting, decide the size and say it in one line (for example "Size: M").',
+      'Say the size in one line before the first tool call (for example "Size: M"): Muka sets the helper cap from it.',
       '',
       '- **S**: a few files and a clear change. Do it and test it yourself. No helpers.',
       '- **M**: needs research or reading many files. At most 3 helpers (see "Helpers"); you build.',
@@ -61,19 +61,20 @@ export const RULES: Rule[] = [
     text: [
       '## Large tasks: plan, then swarm',
       '',
-      '1. **Scout.** One or two `Explore` helpers map the relevant code. Ask for locations and facts, never whole files.',
-      '2. **Plan.** Write `PLAN.md` in the scratchpad with:',
-      '   - a `Budget: $N` line only if the user gave a budget for this task (none by default),',
-      '   - the phases, one short line each (they become the progress bar),',
-      '   - the pieces, each with: Goal / May touch / Must not touch / Done when / Test command / Model and effort,',
-      '   - the shared interfaces between pieces, fixed before anyone builds.',
-      '   Consult the advisor once, on this plan.',
-      '3. **Build.** One `builder` per independent piece, at most 3 per wave and 6 in all, each on the model and effort its piece needs (see "Helpers"); in parallel only when their files do not overlap. Keep shared files and the interfaces between pieces for yourself. Give each builder its piece from PLAN.md as its brief. A piece that itself splits into independent parts may be run by its builder as a sub-master (see "Sub-masters").',
-      '4. **Fit.** Read each report, check its diff, put the pieces together and run the full tests yourself.',
-      '5. **Review.** Run the `reviewer` (opus, high) once on the finished whole and fix what it finds. The `checker` only if the user asks, or in careful mode.',
-      '6. **Keep PLAN.md current** (pieces done, decisions made) so nothing is lost or redone when the context is compacted.',
+      'A large task fails in two ways: pieces that do not fit together, and work lost when the context is compacted. `PLAN.md`, in the scratchpad, guards against both, so write it before anyone builds:',
       '',
-      'Keep the team small: two builders is usual; a third only when the pieces are truly separate.',
+      '- the phases, one short line each (they become the progress bar);',
+      '- the pieces, each with: Goal / May touch / Must not touch / Done when / Test command / Model and effort;',
+      '- the shared interfaces between pieces, fixed before anyone builds;',
+      '- a `Budget: $N` line only if the user gave a budget for this task (none by default).',
+      '',
+      'Consult the advisor once, on this plan: a wrong split is the costly mistake.',
+      '',
+      'Where the code is unfamiliar, one or two `Explore` helpers map it first; ask them for locations and facts, not whole files. Then one `builder` per independent piece, at most 3 per wave and 6 in all, each on the model and effort its piece needs (see "Helpers") and briefed with its piece from PLAN.md; in parallel only when their files do not overlap. Two builders is usual, a third only when the pieces are truly separate. Shared files and the interfaces between pieces stay with you. A piece that itself splits into independent parts may be run by its builder as a sub-master (see "Sub-masters").',
+      '',
+      'The task is done when you have read each report and checked its diff, put the pieces together, run the full tests yourself, and had one review: the `reviewer` (opus, high) once on the finished whole, against the Done-when lines, with its findings fixed. The `checker` runs only if the user asks, or in careful mode.',
+      '',
+      'Keep PLAN.md current (pieces done, decisions made): after a compaction it is what you work from.',
     ].join('\n'),
   },
   {
@@ -84,7 +85,7 @@ export const RULES: Rule[] = [
     text: [
       '## Helpers: which, when, how many',
       '',
-      'Helpers cost about 4x the tokens of doing the work yourself: S 0 helpers, M at most 3, L at most 6, in waves of at most 3. Always name `model` and `effort` on every Agent call. Load the muka:helpers skill before starting a helper. Follow Muka notes without replying.',
+      'Helpers cost about 4x the tokens of doing the work yourself, so they pay only for independent pieces that run at once, or big reading you need only the conclusion of. Muka holds the totals: S 0 helpers, M at most 3, L at most 6, in waves of at most 3. Load the muka:helpers skill before starting a helper. Follow Muka notes without replying.',
     ].join('\n'),
   },
   {
@@ -95,7 +96,7 @@ export const RULES: Rule[] = [
     text: [
       '## Models',
       '',
-      "You MUST name `model` and `effort` on every Agent call (the user's explicit instruction; the agent default is a fallback): `haiku`/`low` reading, `sonnet`/`medium` building, `opus`/`high` only for an L review or a bug that survived two fixes. On a real shortfall: effort up, then model. Main chat: S work on Opus or Fable? Say in one line a Sonnet chat would do. Load the muka:helpers skill first.",
+      "Name `model` and `effort` on every Agent call (the user's explicit instruction; the agent default is a fallback, sometimes this chat's costlier model): `haiku`/`low` reading, `sonnet`/`medium` building, `opus`/`high` only for an L review or a bug that survived two fixes. On a real shortfall: effort up, then model.",
     ].join('\n'),
   },
   {
@@ -105,7 +106,7 @@ export const RULES: Rule[] = [
     text: [
       '## Sub-masters',
       '',
-      'A helper starts its own helpers only for an L piece whose parts have their own files: at most 2, and at most two levels below the master unless the user lifts the limit; else it does the piece itself. Helpers never ask the user and report in at most 150 words. Load the muka:helpers skill first.',
+      "A helper starts its own helpers only for an L piece whose parts have their own files: at most 2, and at most two levels below the master unless the user lifts the limit; else it does the piece itself. Helpers never ask the user (they report the question up) and report in at most 150 words, to keep the master's context small.",
     ].join('\n'),
   },
   {
@@ -116,7 +117,7 @@ export const RULES: Rule[] = [
     text: [
       '## Verify before done',
       '',
-      'Never call work done on reading alone; prove it with the `verify` skill: targeted tests while working, then the full suite, build, linter and the app. Never edit a test to make it pass. Say what ran and what was not checked.',
+      '"Done" means it ran. Before calling a change done, prove it with the `verify` skill: targeted tests while working, then the full suite, build, linter and the app. Say what ran and what was not checked. Fix a failing test in the code, not in the test, which would hide the bug; a test that is wrong, or pins behaviour you were asked to change, is changed openly.',
     ].join('\n'),
   },
   {
@@ -127,18 +128,18 @@ export const RULES: Rule[] = [
     text: [
       '## Context',
       '',
-      'Keep the context lean: at about 50% full, finish the piece in hand and run /compact (tell the user); start an unrelated task in a fresh chat (/clear); send big reading to a helper so only its conclusion comes back.',
+      'A long context makes every step cost more: send big reading to a helper so only its conclusion comes back, and start an unrelated task in a fresh chat (/clear). At about 50% full, finish the piece in hand and run /compact (tell the user), then carry on: it is upkeep, not a reason to stop.',
     ].join('\n'),
   },
   {
     id: 'recover',
     title: 'Recover',
     when: 'always',
-    check: 'The second identical failure of a call brings the stop-patching note.',
+    check: "The second identical failure of a call brings the stop-patching note; a `Muka problem:` line in Main's final message or a helper's report is raised in Alerts (Main's also goes to the webhook).",
     text: [
       '## Recover',
       '',
-      'After two failed fixes of the same problem, stop patching: go back to the last good state (git restore / rewind) and try a different approach, or report the blocker.',
+      'After two failed fixes of the same problem, stop patching: go back to the last good state (git restore / rewind) and try a different approach. What you cannot fix (a missing file, a failing credential or tool, a brief that contradicts the code), do not work around silently: say it in one line starting `Muka problem:` in your final message or report, and Muka raises it in Alerts.',
     ].join('\n'),
   },
   {
@@ -149,6 +150,17 @@ export const RULES: Rule[] = [
       '## Questions',
       '',
       "When you ask the user a question, mark one option \"(Recommended)\" and put it first. If it closes unanswered (the user is away), go ahead with it, say so in one line, and keep working. Never for anything that deletes data, spends money, or sends or publishes something for the user: then stop and wait.",
+    ].join('\n'),
+  },
+  {
+    id: 'updates',
+    title: 'Updates while working',
+    when: 'always',
+    check: 'A message from Main between tool calls longer than 300 characters brings one note per prompt.',
+    text: [
+      '## Updates while working',
+      '',
+      'The user follows from a small panel and wants headlines. While you work, each update is one line: what you are starting, or what you found. Do not paste or retell what helpers said to you or to each other. The detail goes in the final message, result first.',
     ].join('\n'),
   },
 ]
@@ -4628,7 +4640,33 @@ const ruleHit = async ($: EngineInterface, id: string, who: string, notice?: str
 }
 
 /** The size rule's note, at Main's third tool call of a prompt with no "Size:" line. */
-export const SIZE_NOTE = 'Muka: you have not sized this task yet. Say its size in one line (Size: S, M or L) before going on, as the rules ask.'
+export const SIZE_NOTE = 'Muka: you have not sized this task yet. Say its size in one line (Size: S, M or L) before going on: Muka sets the helper cap from it.'
+
+/** The updates rule: a message between tool calls over this many characters is a long update. */
+export const UPDATE_MAX = 300
+
+/** The updates rule's note, at Main's first long update of a prompt. */
+export const UPDATE_NOTE =
+  'Muka: that update was long. While you work, one headline line per update is enough (what you are starting, or what you found); the detail goes in the final message.'
+
+/** Whether a step is a long update: text over UPDATE_MAX in a step that goes on to call tools. */
+export const isLongUpdate = (step: { answer?: unknown; toolUses?: unknown; stopReason?: unknown }): boolean => {
+  const working = (Array.isArray(step.toolUses) && step.toolUses.length > 0) || step.stopReason === 'tool_use'
+  return working && typeof step.answer === 'string' && step.answer.trim().length > UPDATE_MAX
+}
+
+/** The recover rule: the problems said on `Muka problem:` lines of a final message or report (at most 3, each at most 200 characters). */
+export const problemLines = (text: string): string[] =>
+  text
+    .split('\n')
+    .map(l => l.match(/^\s*(?:[-*>]\s*)?\*{0,2}Muka problem:\*{0,2}\s*(\S.*)$/i)?.[1])
+    .filter((l): l is string => l !== undefined)
+    .map(l => clip(clean(l), 200))
+    .slice(0, 3)
+
+/** The budget the user set, told to Main when it is set (a ceiling it can plan around, not a surprise at 70%). */
+export const budgetNote = (budget: number): string =>
+  `Muka: the user set a budget of ${usd(budget)} for each task in this chat. It is a ceiling, not a target: use what the work needs, and Muka tells you at 70% and at 100%.`
 
 /** The verify rule's note, carried by the prompt after a turn that changed files and verified nothing. */
 export const UNVERIFIED_NOTE =
@@ -4659,6 +4697,10 @@ let mainCalls = 0
 let sizeAsked = false
 /** Whether this prompt's unverified finish has been flagged already. */
 let verifyFlagged = false
+/** Whether this prompt's long update has been noted already (the updates rule). */
+let updateNoted = false
+/** The budget Main was last told about (told once, and again when it changes). */
+let budgetTold: number | undefined
 /** Whether the sizing tune has gone out in this conversation (it rides the first real prompt, not the rules block, which stays byte-identical for the cache). */
 let sizingSent = false
 /** The helper types already told "continue the finished one" this prompt (agent|type), and how many helpers Main started this prompt. */
@@ -5440,10 +5482,10 @@ export const levelOf = (list: SubAgent[], parentId: string | undefined): number 
 export const helperBrief = (level: number): string =>
   [
     `Muka (the user's coordination rules), for this helper (level ${level}; the master is 0):`,
-    '- You are a sub-master: do the piece yourself. Start helpers only for an L piece whose parts have their own files: at most 2, and at most two levels below the master. Plan it in a few lines, fit and test their work. Reuse (SendMessage) a helper that holds the context; none for a change in up to 3 files with a known location.',
+    '- You are a sub-master: do the piece yourself. Start helpers only for an L piece whose parts have their own files: at most 2, and at most two levels below the master. Fit and test their work. Reuse (SendMessage) a helper that holds the context.',
     '- Name model and effort on every helper: Explore haiku/low; builder sonnet/medium; opus/high only for a bug that survived two fixes or an L review. After a real shortfall, raise the effort first, then the model.',
-    '- Brief: the objective, the exact files, what is known, done-when, the output format. Report in at most 150 words: Changed / Tested / Open issues. Never ask the user; report a question up.',
-    '- The same error twice: change the approach. Keep tool output small (Grep, line ranges).',
+    '- Brief: the objective, the exact files, what is known, done-when, the output format. Report in at most 150 words: Changed / Tested / Open issues. Never ask the user: report a question up, and what you cannot fix as a `Muka problem:` line.',
+    '- The same error twice: change the approach. Keep tool output small (Grep, line ranges) and updates to one headline.',
   ].join('\n')
 
 /**
@@ -5468,7 +5510,7 @@ export const contextNudgeAt = (
   }
   if ((opts.early ?? true) && percent >= 50 && !st.ctxEarly) {
     st.ctxEarly = true
-    return { stage: 50, text: `Muka: the context is ${pct}% full. Finish the piece in hand, then run /compact (tell the user you are doing so). Start an unrelated task in a fresh chat (/clear), and send big reading to a helper so only its conclusion comes back.` }
+    return { stage: 50, text: `Muka: the context is ${pct}% full. Finish the piece in hand, then run /compact (tell the user you are doing so) and carry on: compacting is upkeep, not a reason to stop. Start an unrelated task in a fresh chat (/clear), and send big reading to a helper so only its conclusion comes back.` }
   }
   return undefined
 }
@@ -6283,6 +6325,21 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
   return { text: 'Muka off.' }
 }
 
+/** The recover rule: each `Muka problem:` line goes to Alerts with a toast; Main's also go to the webhook, for a user who is away. */
+const raiseProblems = async ($: EngineInterface, who: string, answer: unknown, toWebhook: boolean): Promise<void> => {
+  if (!ruleOn('recover') || typeof answer !== 'string') return
+  const lines = problemLines(answer)
+  if (lines.length === 0) return
+  for (const line of lines) await addNotice($, 'error', who, `Problem: ${line}`)
+  ruleHits.recover = (ruleHits.recover ?? 0) + 1
+  try {
+    await Promise.resolve($.ui.toast(`⚠️ ${who} reported a problem: ${clip(lines[0]!, 80)}`)).catch(() => undefined)
+  } catch {
+    // Best effort.
+  }
+  if (toWebhook) void sendWebhook($, 'A problem was reported', lines.join('\n')).catch(() => undefined)
+}
+
 /** Past 70% and 100% of the prompt's budget: one note to Main and every working helper. */
 const checkBudget = async ($: EngineInterface): Promise<void> => {
   const info = await read($, main)
@@ -6344,8 +6401,10 @@ export const register: Register = on => {
     modeNoted.clear()
     resetDecisions()
     pendingPrompt.length = 0
+    budgetTold = undefined
     mainCalls = 0
     sizeAsked = false
+    updateNoted = false
     verifyFlagged = false
     largeSent = false
     sizingSent = false
@@ -6444,6 +6503,12 @@ export const register: Register = on => {
     try {
       if (e.command === undefined && e.isMeta !== true) {
         const extra = pendingPrompt.splice(0)
+        // A budget the user set: told once per conversation, and again when it changes.
+        if (defaultBudget === undefined) budgetTold = undefined
+        else if (defaultBudget !== budgetTold && !isInjected(e.text)) {
+          budgetTold = defaultBudget
+          extra.push(budgetNote(defaultBudget))
+        }
         // The sizing tune, once per conversation, on the first real prompt (after the rules block, which it must not change).
         if (!sizingSent && isSmart) {
           sizingSent = true
@@ -7076,6 +7141,12 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         const size = sizeIn(step.answer)
         if (size) await sizeLearned(size)
       }
+      // The updates rule: a long message from Main between tool calls (one note per prompt).
+      if (e.agentId === undefined && !updateNoted && ruleOn('updates') && isLongUpdate(step as never)) {
+        updateNoted = true
+        wasteState.pendingMain.push(UPDATE_NOTE)
+        await ruleHit($, 'updates', 'Main', `a long update while working (${String(step.answer).trim().length} characters): one headline line is enough`)
+      }
       // Main's request just ended: the prompt cache's clock starts over.
       if (e.agentId === undefined) await markCacheEnd($, await clockNow($))
     } catch {
@@ -7123,6 +7194,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       Object.assign(promptStats, { wasteCount: 0, wasteTokens: 0, guarded: 0, trimSaved: 0, size: undefined })
       mainCalls = 0
       sizeAsked = false
+      updateNoted = false
       verifyFlagged = false
       reuseNoted.clear()
       capNoted.clear()
@@ -7179,6 +7251,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       } catch {
         // Best effort.
       }
+      // The recover rule: what the helper could not fix, said on a `Muka problem:` line of its report.
+      if (agent && e.reason === 'answer') await raiseProblems($, agent.type, e.answer, false).catch(() => undefined)
     } else {
       const model = e.usage?.model
       const f = family(model)
@@ -7288,6 +7362,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           // Best effort.
         }
       }
+      // The recover rule: what Main could not fix, said on a `Muka problem:` line of its final message.
+      if (e.reason !== 'aborted') await raiseProblems($, 'Main', e.answer, true).catch(() => undefined)
       // Architecture mode: a structural change this prompt, with no decision record read or written in this chat.
       if (modesOn.includes('architecture') && e.reason !== 'aborted') {
         const open = unansweredStructure()
@@ -7328,6 +7404,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         // Compacted: what was read is gone from the context, so reading it again is right.
         largeSent = false
         sizingSent = false
+        budgetTold = undefined
         modesSent.clear()
         modeLoaded.clear()
         decisionsSent.clear()
