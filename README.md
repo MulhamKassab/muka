@@ -57,7 +57,7 @@ To remove what setup installed, type `/muka setup undo`; `/muka all off` switche
 | `/muka rules` | Each rule, on or off, and how often its check fired this session |
 | `/muka rule <id> on` / `/muka rule <id> off` | Switch one rule (`/muka rule all off` for every one) |
 | `/muka modes` | Each mode, on or off, and its skill |
-| `/muka decisions` / `/muka decisions <folder>` | The decision records of the projects this chat has touched (or of the folder you name): status, how hard to undo, when to look again, and which are due |
+| `/muka decisions` / `/muka decisions <folder>` | The decision records of the projects this chat has touched (or of the folder you name): status, how hard to undo, when to look again, which are due, and what enforces each (or that it is kept by review only) |
 | `/muka mode <id> on` / `/muka mode <id> off` | Switch one mode: `design`, `architecture` or `analysis` (`/muka mode all off` for every one; `/muka design on` and the like are shortcuts) |
 | `/muka all on` / `/muka all off` | Panel and rules together |
 | `/muka setup` / `/muka setup undo` | Install, or put back, the agents, the verify skill, status line and settings |
@@ -174,13 +174,18 @@ While a mode is on:
 
 While a mode is off, nothing is sent, and if Claude loads the skill anyway it gets one line saying the mode is off instead of the skill's text.
 
-The skills ship inside the plugin (`skills/design`, `skills/architecture`, `skills/analysis`), so they are there whenever Muka is enabled and need no `/muka setup`. They are plain text: no hooks, no scripts, no network steps.
+The skills ship inside the plugin (`skills/design`, `skills/architecture`, `skills/analysis`), so they are there whenever Muka is enabled and need no `/muka setup`. They are plain text with no hooks and no network steps. Two carry one small script each, with no dependencies, so that a check can fail instead of being answered by reading (`docs/decisions/0003`):
+
+- **`skills/design/floors.js`** runs inside the page through whatever browser tool the chat has. It measures the number floors (sideways overflow, text size, contrast, target size, input size on a phone, image sizes, heading order, names and labels of controls, zoom) and lists what it could not measure. It fails a page on which it found nothing to measure.
+- **`skills/analysis/coverage.cjs`** runs with node on an analysis (`node coverage.cjs analysis.md`, or the text piped in). It fails on a requirement with no acceptance criterion, a criterion tied to no requirement, a quality requirement with no number, a placeholder, and a decision table with a missing outcome, two rows that disagree, or a case no row covers.
+
+Their tests run with `node --test tools/tests/`; a full `bash tools/test-batches.sh` includes them.
 
 **Where the design skill comes from.** It was written from scratch for Muka on 30 November 2026. Before writing it, the ideas in six public design skills were studied: [Taste Skill](https://github.com/Leonxlnx/taste-skill), [Emil Kowalski's design engineering skill](https://github.com/emilkowalski/skills), [Vercel's web interface guidelines](https://github.com/vercel-labs/web-interface-guidelines), [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill), [Anti UI Slop](https://github.com/uizze/uizze) and [ThinkUI](https://github.com/Dionisselami/thinkui). Ideas and plain numbers (a contrast ratio, a target size) were kept; none of their wording, hooks, scripts, data files or paid services is included. The text was compared word by word with the skill files read from those six projects (about 123,000 words): it shares no run of six or more words with any of them. That is a check for copied wording, not a legal opinion. The architecture, analysis, helpers and verify skills are Muka's own and draw on no outside skill.
 
 ### The decision log
 
-With Architecture mode on, a decision is sized by how hard it is to undo. An easy one gets a sentence in the reply. A costly or one-way one (a data model, a migration, the host, sign-in, money, personal data) gets a record: one short markdown file in the project's own `docs/decisions` folder, named `0004-short-title.md`, with `Date`, `Status`, `Reversibility`, `Revisit when` and an optional `Revisit by` date. A project that already keeps records in `docs/adr`, `docs/adrs`, `doc/adr`, `docs/architecture/decisions`, `adr` or `decisions` keeps its folder.
+With Architecture mode on, a decision is sized by how hard it is to undo. An easy one gets a sentence in the reply. A costly or one-way one (a data model, a migration, the host, sign-in, money, personal data) gets a record: one short markdown file in the project's own `docs/decisions` folder, named `0004-short-title.md`, with `Date`, `Status`, `Reversibility`, `Revisit when`, an optional `Revisit by` date, and an optional `Enforced by` line naming the test, lint rule or command that fails when the decision is broken (or `review only`). A project that already keeps records in `docs/adr`, `docs/adrs`, `doc/adr`, `docs/architecture/decisions`, `adr` or `decisions` keeps its folder.
 
 Muka reads those files and never writes, renames or deletes one:
 
@@ -188,10 +193,11 @@ Muka reads those files and never writes, renames or deletes one:
 - **The log line:** the first time a chat reads or edits a file of a project that keeps records, Claude gets one line: how many there are, where, and which are due. Once per project per chat, and again after a compaction.
 - **Due** means the record's `Revisit by` date has passed and its status is still in force. A record with no date is never reported as due; its "Revisit when" signal is listed, not judged.
 - **A structural change with no record:** when a prompt changes a data-model, migration, hosting, infrastructure or build-config file, or runs a migration command or a table change, and no record of that project was read or written in this chat, the end of the turn brings a toast and an Alerts line, and the next prompt carries a short note asking for the record (or one line saying it is easy to undo). Once per file per chat.
-- **Review:** the `reviewer` agent checks the diff against the records that cover the changed area, and Muka adds the records' folder to a reviewer's or checker's brief.
+- **What enforces a record:** a costly or one-way record in force that names nothing under `Enforced by` is listed as kept by review only, and a named file that is gone is listed as missing. With Architecture mode on, the first edit in a chat of a file a record names is held once: Claude is told which record it enforces, that adding to it is ordinary work, and that loosening it needs your yes; the same call again goes through. Both the hold and the change are listed in ⚠️ Alerts. It is a speed bump and a trail, not a lock: Muka cannot tell a tightened test from a loosened one.
+- **Review:** the `reviewer` agent checks the diff against the records that cover the changed area, including whether a changed file still enforces its record, and Muka adds the records' folder to a reviewer's or checker's brief.
 - **`/muka decisions`** lists the records of every project this chat has touched; `/muka decisions <folder>` lists any project's. It works with the mode off.
 
-Not seen: a structural change made where Muka cannot see it (a setting in a host's dashboard, a tool that is neither a file edit, a shell command nor a database call). At most the 60 newest records of a folder are read, and none larger than 64 KB.
+Not seen: a structural change made where Muka cannot see it (a setting in a host's dashboard, a tool that is neither a file edit, a shell command nor a database call), and an enforcing file rewritten or deleted by a shell command (the hold covers Edit, Write and NotebookEdit; `/muka decisions` shows a deleted one as missing). At most the 60 newest records of a folder are read, and none larger than 64 KB.
 
 ## Caching
 

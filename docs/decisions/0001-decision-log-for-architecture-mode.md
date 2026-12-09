@@ -3,6 +3,7 @@
 - Date: 2026-12-07
 - Status: accepted
 - Reversibility: costly
+- Enforced by: `hooks/decisions.test.tsx`
 - Revisit when: a project's own record format is not read correctly, or the missing-record note fires on work that needed no record more than once a week
 - Revisit by: 2027-03-01
 
