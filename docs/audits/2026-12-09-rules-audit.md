@@ -51,5 +51,5 @@ The rules sent with every chat went from 3,353 to 4,120 characters (about 190 to
 ## What to measure next
 
 - Old rules, new rules and no rules on the same five or six real tasks, three runs each, judged blind.
-- Whether a shown budget makes Claude spend up to it. Anthropic saw that a large budget written into a prompt can raise spend; the "ceiling, not a target" wording is meant to prevent that and is untested.
+- Whether a shown budget makes Claude spend up to it. The prompt audit warns that a budget shown to the model changes how much it spends; the "ceiling, not a target" wording is meant to prevent overspending and is untested.
 - How often `Muka problem:` is raised for nothing, and how often a real problem comes without it.

@@ -167,7 +167,7 @@ export const RULES: Rule[] = [
 
 /** What every chat gets in place of the large-task steps, which join only a prompt that looks large. */
 export const LARGE_SUMMARY =
-  '## Large tasks\n\nFor an L task: scout with `Explore`, write PLAN.md (phases, pieces with Goal / May touch / Must not touch / Done when / Test command, shared interfaces), one `builder` per independent piece (at most 3 per wave, 6 in all), fit and test it yourself, then one `reviewer`. Muka adds the full steps to a prompt that looks large.'
+  '## Large tasks\n\nFor an L task: map unfamiliar code with `Explore`, write PLAN.md (phases, pieces with Goal / May touch / Must not touch / Done when / Test command, shared interfaces), one `builder` per independent piece (at most 3 per wave, 6 in all), fit and test it yourself, then one `reviewer`. Muka adds the full rule to a large prompt.'
 
 const ruleIsOn = (off: readonly string[], id: string): boolean => !off.includes(id)
 

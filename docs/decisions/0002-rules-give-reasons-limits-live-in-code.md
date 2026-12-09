@@ -2,13 +2,13 @@
 
 - Date: 2026-12-09
 - Status: accepted
-- Reversibility: easy (text and two small checks); recorded because it is a standing convention for every later rule
+- Reversibility: easy
 - Revisit when: a rule is added that has no reason in its text, the always-sent rules pass 4,128 characters, or `Muka problem:` lines turn out to be missed or raised by accident
 - Revisit by: 2027-03-01
 
 ## Context
 
-Muka's rules were written as orders: "You MUST", "Never", six numbered steps for a large task. Anthropic's guidance of 8 December 2026 ("Unhobbling agent harnesses") and the prompt audit that ships with Claude Code say current models follow such text too literally: emphasis is over-applied, fixed steps beat the model's own plan only where order really matters, and a limit nobody explains gets worked around or obeyed in the wrong place. The owner also asked for shorter updates while agents work, and for a way to hear about problems when away.
+Muka's rules were written as orders: "You MUST", "Never", six numbered steps for a large task. Anthropic's guidance of 8 December 2026 ("Unhobbling agent harnesses") and the prompt audit that ships with Claude Code say current models follow such text too literally: emphasis is over-applied, fixed steps beat the model's own plan only where order really matters, and a limit nobody explains gets worked around or obeyed in the wrong place. The owner also asked for shorter updates while agents work, and for a way to hear about problems when away. The change itself is text and two small checks, easy to undo; it is recorded because it is the convention every later rule follows.
 
 ## Options
 
