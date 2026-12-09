@@ -4,6 +4,7 @@
 //   mukaFloors({ allow: ['.brand-mark'] })   skips elements inside those selectors (a deliberate exception)
 // pass is false when a floor is broken, and also when nothing was found to measure.
 ;(() => {
+  const CAP = 6000
   const FLOOR = { tiny: 12, body: 16, contrast: 4.5, contrastLarge: 3, touch: 44, pointer: 24, phoneInput: 16 }
 
   /** "rgb(1, 2, 3)", "rgba(1 2 3 / 50%)" or "color(srgb 0.1 0.2 0.3 / 0.5)" as [r, g, b, a]; null for anything else. */
@@ -52,8 +53,12 @@
     const notMeasured = ['the focus ring', 'space between targets', 'states that are not on screen', 'text inside pictures']
 
     // Sideways overflow. Elements past the right edge are named; when every one of them is allowed, so is the overflow.
-    const every = [...document.body.querySelectorAll('*')].slice(0, 6000)
+    const found = document.body.querySelectorAll('*')
+    const every = [...found].slice(0, CAP)
     const all = every.filter(el => !allowed(el))
+    if (found.length > CAP) notMeasured.push('everything after the first ' + CAP + ' elements (the page has ' + found.length + ')')
+    const shadows = every.filter(el => el.shadowRoot).length
+    if (shadows > 0) notMeasured.push('what is inside ' + shadows + (shadows === 1 ? ' web component' : ' web components') + ' (shadow DOM)')
     if (document.documentElement.scrollWidth > width + 1) {
       const right = el => el.getBoundingClientRect().right
       const past = every.filter(el => shown(el) && right(el) > width + 1)
@@ -62,7 +67,10 @@
     }
 
     // Text: size and contrast.
-    const texts = all.filter(el => shown(el) && [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim() !== ''))
+    const worded = all.filter(el => shown(el) && [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim() !== ''))
+    const texts = worded.filter(el => !el.closest('svg'))
+    const drawn = worded.length - texts.length
+    if (drawn > 0) notMeasured.push('size and contrast of ' + drawn + (drawn === 1 ? ' piece' : ' pieces') + ' of text drawn inside an SVG picture')
     const size = el => parseFloat(css(el).fontSize)
     fail('text under 12px', FLOOR.tiny + 'px', texts.filter(el => size(el) < FLOOR.tiny).map(el => name(el) + ' is ' + size(el) + 'px'))
     fail('body text under 16px', FLOOR.body + 'px', texts.filter(el => el.matches('p, li, dd, blockquote') && size(el) >= FLOOR.tiny && size(el) < FLOOR.body).map(el => name(el) + ' is ' + size(el) + 'px'))
@@ -113,7 +121,7 @@
     fail('field with no label', 'a visible label (a placeholder is not one)', fields.filter(el => !(el.labels && el.labels.length > 0) && !labelled(el)).map(name))
     const typed = fields.filter(el => !/^(checkbox|radio|range|color|file)$/.test(el.type))
     if (touch) fail('phone input under 16px', FLOOR.phoneInput + 'px text (smaller makes iOS zoom the page)', typed.filter(el => size(el) < FLOOR.phoneInput).map(el => name(el) + ' is ' + size(el) + 'px'))
-    const named = el => (el.textContent || '').trim() !== '' || labelled(el) || (el.value || '').trim() !== '' || [...el.querySelectorAll('img[alt], svg title')].some(x => (x.getAttribute('alt') || x.textContent || '').trim() !== '')
+    const named = el => (el.textContent || '').trim() !== '' || labelled(el) || (el.value || '').trim() !== '' || (el.tagName === 'INPUT' && (/^(submit|reset)$/.test(el.type) || (el.getAttribute('alt') || '').trim() !== '')) || [...el.querySelectorAll('img[alt], svg title')].some(x => (x.getAttribute('alt') || x.textContent || '').trim() !== '')
     fail('control with no name', 'text, or a name for screen readers', controls.filter(el => !fields.includes(el) && !named(el)).map(name))
 
     // Pictures, headings, zoom.

@@ -95,3 +95,35 @@ test('from the command line: exit 0 on a pass, 1 on problems, 2 on nothing to ch
   const json = JSON.parse(execFileSync('node', [SCRIPT, '-', '--json'], { input: GOOD, encoding: 'utf8' }))
   assert.equal(json.pass, true)
 })
+
+test('comparators and line breaks are not placeholders; ids are read behind a quote mark, a check box, underscores and with a dotted number', () => {
+  const r = analyse(
+    [
+      '> R1: Lists of > 1000 rows load in pages of 50.',
+      '- [ ] __R2__: An export holds one<br>row per order, in 1 file.',
+      '- R3.1: A refund over 500 needs a manager.',
+      '- R3.2: A refund of 500 or less needs 0 approvals.',
+      '- Q1: p95 < 300 ms for lists of > 1000 rows.',
+      '- AC1 (R1, __R2__, Q1): Given 1001 rows, the first page shows 50 within 300 ms.',
+      '- AC2 (R3.1, R3.2): Given a refund of 501, a manager is asked.',
+    ].join('\n'),
+  )
+  assert.deepEqual(kinds(r), [])
+  assert.equal(r.pass, true)
+  assert.equal(r.requirements, 5)
+  // A real placeholder still fails, and so does a requirement behind a quote mark that nothing tests.
+  assert.deepEqual(kinds(analyse('> R1: The limit is <limit> per day.\n- AC1 (R1): Given 3 tries, the 4th is refused.')), ['placeholder@1'])
+  assert.deepEqual(kinds(analyse('> R1: Up to 3 tries a day.\n- [x] R2: A 4th try is refused.\n- AC1 (R2): Given 3 tries, the 4th is refused.')), ['uncovered@1'])
+})
+
+test('a decision table is read with a one-dash rule line and a longer Outcome heading', () => {
+  const table = head => ['| Member | Seats | ' + head + ' |', '|-|-|-|', '| yes | free | book |', '| yes | full | TBD |', '| no | free | refuse |'].join('\n')
+  for (const head of ['Outcome', 'Outcome (what happens)', 'Expected outcome', 'Results']) {
+    const r = analyse(table(head))
+    assert.equal(r.tables, 1, head)
+    assert.deepEqual(kinds(r), ['uncovered-case@1', 'gap@4'], head)
+    assert.equal(r.pass, false, head)
+  }
+  // A table about something else is left alone.
+  assert.equal(analyse(table('Owner')).tables, 0)
+})

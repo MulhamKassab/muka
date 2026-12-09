@@ -15,8 +15,10 @@
     image with no size           1
     heading level skipped        1  (h4)
     zoom switched off            1
-  notMeasured includes "contrast of 1 text element over a picture, a gradient or ..." and "what is inside 1 frame".
-  measured: text 15, controls 7, images 2, headings 2.
+  notMeasured includes "contrast of 1 text element over a picture, a gradient or ..." ,
+  "size and contrast of 1 piece of text drawn inside an SVG picture" and "what is inside 1 frame".
+  measured: text 15, controls 8, images 2, headings 2. The submit button with no value is not listed:
+  the browser names it itself.
   Dark theme: the same, with low contrast 3 (p#darkonly 1.26:1 comes first).
 
   Expected at 1440px wide (touch: false): the same, but no sideways overflow, no phone input check,
@@ -42,6 +44,7 @@
       #nolabel { font-size: 14px; height: 48px; width: 200px; }
       #email { font-size: 16px; height: 48px; width: 200px; }
       label { display: block; min-height: 44px; }
+      #go { min-width: 120px; min-height: 48px; font-size: 16px; }
       @media (prefers-color-scheme: dark) { #darkonly { color: #333; background: #222; } }
     </style>
   </head>
@@ -65,6 +68,8 @@
     <label><input type="checkbox" /> A checkbox whose label is the target</label>
     <img src="a.png" alt="No size given" />
     <img src="b.png" alt="Sized" width="40" height="40" />
+    <input id="go" type="submit" />
+    <svg width="160" height="24" role="img" aria-label="Chart"><text x="0" y="16">A label inside a chart</text></svg>
     <iframe title="frame" srcdoc="<p>inside</p>" width="100" height="40"></iframe>
   </body>
 </html>

@@ -6909,7 +6909,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
   }).catch(($, e, next) => next(e))
 
   // Observe every tool call: each agent's current step, failures, denials,
-  // risky commands, files changed. Never changes or refuses the call.
+  // risky commands, files changed. Never changes the call. This hook itself refuses one thing only:
+  // the first edit in a chat of a file that enforces a decision record (holdGuard), in Architecture mode.
   on('tool.call', async ($, e, next) => {
     let recorded = false
     let who = 'Main'

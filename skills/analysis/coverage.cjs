@@ -19,14 +19,15 @@
 
 'use strict'
 
-const ID_AT_START = /^\s*(?:\|\s*)?(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__|`)?\s*((?:AC|R|Q)\d+)\b/
-const REF = /\b[RQ]\d+\b/g
-const PLACEHOLDER = /\b(?:TBD|TBC|TODO|FIXME)\b|\?\?\?|<[^<>\n]{0,40}>|\[\s*\.\.\.\s*\]/
+const ID_AT_START = /^\s*(?:>\s*)*(?:\|\s*)?(?:[-*+]\s+|\d+[.)]\s+)?(?:\[[ xX]\]\s+)?(?:\*\*|__|`)?\s*((?:AC|R|Q)\d+(?:\.\d+)*)(?![A-Za-z0-9])/
+const REF = /(?<![A-Za-z0-9])[RQ]\d+(?:\.\d+)*(?![A-Za-z0-9])/g
+// A placeholder in angle brackets starts with a letter: "p95 < 300 ms for > 1000 rows" and <br> are not one.
+const PLACEHOLDER = /\b(?:TBD|TBC|TODO|FIXME)\b|\?\?\?|<(?!\/?(?:br|b|i|em|strong|code|sub|sup|kbd|u|s|span|a|p|li|ul|ol|td|tr|th)\b)[A-Za-z][^<>\n]{0,39}>|\[\s*\.\.\.\s*\]/
 const VAGUE =
   /\b(?:fast|quick|quickly|slow|easy|easily|simple|simply|intuitive|user[- ]friendly|appropriate|appropriately|reasonable|reasonably|adequate|sufficient|efficient|efficiently|robust|scalable|flexible|seamless|smooth|soon|timely|promptly|many|few|several|large|minimal|optimal|as needed|if possible|when necessary|and so on|etc)\b/i
 const WILD = /^(?:|-|—|\*|any|n\/a)$/i
 const NO_OUTCOME = /^(?:|-|—|\?+|tbd|tbc|todo)$/i
-const OUTCOME_HEAD = /^(?:outcome|result|then)$/i
+const OUTCOME_HEAD = /^(?:(?:expected|required)\s+)?(?:outcome|result|then)s?(?:\s*\(.*\))?$/i
 const MAX_COMBOS = 256
 
 const cellsOf = line =>
@@ -37,7 +38,7 @@ const cellsOf = line =>
     .split('|')
     .map(c => c.replace(/\*\*|__|`/g, '').trim())
 
-const isRule = line => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line)
+const isRule = line => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line) && (line.includes('|') || /-{3,}/.test(line))
 
 /** Every decision table in the text: its line, its condition headers and its rows. */
 const tablesOf = lines => {
@@ -116,7 +117,7 @@ const analyse = text => {
       else requirements.set(id, { id, line })
       if (id.startsWith('Q') && !/\d/.test(body.replace(REF, ''))) problems.push({ kind: 'no-number', line, text: `${id} is a quality requirement with no number: give one, or an assumption with a proposed number` })
     }
-    const plain = body.replace(REF, '').replace(/\bAC\d+\b/g, '')
+    const plain = body.replace(REF, '').replace(/\bAC\d+(?:\.\d+)*\b/g, '')
     const placeholder = PLACEHOLDER.exec(plain)?.[0]
     if (placeholder) problems.push({ kind: 'placeholder', line, text: `${id} still holds a placeholder (${placeholder})` })
     const vague = VAGUE.exec(plain)?.[0]
