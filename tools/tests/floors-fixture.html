@@ -1,0 +1,70 @@
+<!doctype html>
+<!--
+  A page with one known break of each floor, for checking skills/design/floors.js in a real browser.
+  Open it, paste floors.js into the page's script runner, and compare.
+
+  Expected at 390px wide, light theme (touch: true), pass: false, with exactly these checks:
+    sideways overflow            1  (div.wide ends at 916px)
+    text under 12px              1  (small#tiny)
+    body text under 16px         1  (p#smallbody)
+    low contrast                 2  (p#grey 2.85:1, then #777 on white 4.48:1)
+    touch target under 44px      2  (button#tinybtn, a#iconlink)
+    phone input under 16px       1  (input#nolabel)
+    field with no label          1  (input#nolabel)
+    control with no name         1  (a#iconlink)
+    image with no size           1
+    heading level skipped        1  (h4)
+    zoom switched off            1
+  notMeasured includes "contrast of 1 text element over a picture, a gradient or ..." and "what is inside 1 frame".
+  measured: text 15, controls 7, images 2, headings 2.
+  Dark theme: the same, with low contrast 3 (p#darkonly 1.26:1 comes first).
+
+  Expected at 1440px wide (touch: false): the same, but no sideways overflow, no phone input check,
+  and "pointer target under 24px" 1 (button#tinybtn 20x20; the 30px link passes).
+  With mukaFloors({ allow: ['#grey', '.wide'] }): low contrast 1 and no sideways overflow at 390.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <title>Floors fixture</title>
+    <style>
+      body { margin: 16px; font: 16px/1.5 system-ui, sans-serif; color: #111; background: #fff; }
+      .wide { width: 900px; height: 8px; background: #ddd; }
+      #tiny { font-size: 10px; }
+      #smallbody { font-size: 14px; }
+      #grey { color: #999; }
+      #near { color: #777; }
+      #photo { background-image: linear-gradient(#fff, #eee); }
+      #tinybtn { width: 20px; height: 20px; padding: 0; font-size: 16px; border: 1px solid #111; background: #fff; color: #111; }
+      #iconlink { display: inline-block; width: 30px; height: 30px; background: #111; }
+      #big { min-width: 120px; min-height: 48px; font-size: 16px; }
+      #nolabel { font-size: 14px; height: 48px; width: 200px; }
+      #email { font-size: 16px; height: 48px; width: 200px; }
+      label { display: block; min-height: 44px; }
+      @media (prefers-color-scheme: dark) { #darkonly { color: #333; background: #222; } }
+    </style>
+  </head>
+  <body>
+    <h1>Floors fixture</h1>
+    <p>Body text at sixteen pixels, dark on white: this one passes.</p>
+    <p>A link in running text is <a href="#x">exempt from the target floor</a> by design.</p>
+    <small id="tiny">Ten pixel text.</small>
+    <p id="smallbody">Fourteen pixel body text.</p>
+    <p id="grey">Light grey on white.</p>
+    <p id="near">Grey that just misses the floor.</p>
+    <p id="photo">Text over a gradient cannot be measured.</p>
+    <p id="darkonly">Readable in light, too dim in dark.</p>
+    <h4>A heading that skips two levels</h4>
+    <div class="wide"></div>
+    <button id="tinybtn">x</button>
+    <a id="iconlink" href="#y"></a>
+    <button id="big">Save address</button>
+    <input id="nolabel" placeholder="No label here" />
+    <label>Email <input id="email" type="email" /></label>
+    <label><input type="checkbox" /> A checkbox whose label is the target</label>
+    <img src="a.png" alt="No size given" />
+    <img src="b.png" alt="Sized" width="40" height="40" />
+    <iframe title="frame" srcdoc="<p>inside</p>" width="100" height="40"></iframe>
+  </body>
+</html>
