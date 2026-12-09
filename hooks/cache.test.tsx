@@ -146,15 +146,16 @@ test('the tuned rule texts: the helper table with its exact counts, the brief un
   for (const line of [
     'Helpers cost about 4x the tokens of doing the work yourself',
     'S 0 helpers, M at most 3, L at most 6, in waves of at most 3',
-    'Always name `model` and `effort` on every Agent call',
+    'so they pay only for independent pieces that run at once, or big reading you need only the conclusion of',
         'Load the muka:helpers skill before starting a helper.',
   ]) expect(helpers).toContain(line)
-  expect(text('models')).toContain('You MUST name `model` and `effort` on every Agent call')
+  expect(text('models')).toContain("Name `model` and `effort` on every Agent call (the user's explicit instruction")
   expect(text('models')).toContain('On a real shortfall: effort up, then model.')
-  expect(text('models')).toContain('Load the muka:helpers skill first.')
+  // The helpers rule alone points at the skill; the Sonnet-chat hint is the main-model note's job.
+  expect(text('models')).not.toContain('Load the muka:helpers skill')
   expect(text('submasters')).toContain('only for an L piece whose parts have their own files: at most 2, and at most two levels below the master unless the user lifts the limit; else it does the piece itself')
   expect(text('submasters')).toContain('150 words')
-  expect(text('submasters')).toContain('Load the muka:helpers skill first.')
+  expect(text('submasters')).toContain("to keep the master's context small")
   expect(text('large')).toContain('at most 3 per wave and 6 in all')
   expect(text('large')).toContain('`reviewer` (opus, high) once')
   expect(text('verify')).toContain('the `verify` skill')

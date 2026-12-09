@@ -5,7 +5,7 @@ description: Load before starting any sub-agent or helper (any Agent tool call).
 
 # Helpers: which, when, how many
 
-Helpers cost about 4x the tokens of doing the work yourself, so start one only where this list says.
+Helpers cost about 4x the tokens of doing the work yourself, because each one reads what it needs again. One pays for independent pieces that run at once, or for big reading you need only the conclusion of; start one only where this list says.
 
 ## Which helper
 
@@ -25,7 +25,7 @@ Helpers cost about 4x the tokens of doing the work yourself, so start one only w
 
 ## Model and effort
 
-You MUST name `model` and `effort` on every Agent call; the agent definition's default is only a fallback. This is the user's explicit instruction to set them. Use the default for each case above; after a real shortfall, raise the effort first, then the model; any other model only when the user asks for it.
+Name `model` and `effort` on every Agent call. This is the user's explicit instruction to set them; the agent definition's default is only a fallback, and for some helpers it is this chat's costlier model. Use the default for each case above; after a real shortfall, raise the effort first, then the model; any other model only when the user asks for it.
 
 - `haiku`, `low`: reading and lookups;
 - `sonnet`, `medium`: building, tests, docs;
@@ -34,7 +34,9 @@ You MUST name `model` and `effort` on every Agent call; the agent definition's d
 ## The brief and the report
 
 - **Brief:** the objective, the exact files, what is already known, done-when, the output format.
-- **Report back:** at most 150 words (Changed / Tested / Open issues).
+- **Report back:** at most 150 words (Changed / Tested / Open issues), so reports do not fill your context.
+- **Problems:** what a helper cannot fix (a missing file, a failing credential or tool, a brief that contradicts the code) goes in its report on a line starting `Muka problem:`. Muka raises that line in Alerts; the same line in your own final message also reaches the user's webhook.
+- **Updates:** while it works, a helper writes one headline line per update. When you pass a helper's result on to the user, give it one line, not the report.
 - **Report once, with nothing left running:** say in the brief that the helper must wait for or stop every background command, timer and monitor it started before it reports. A helper that has reported is not woken for a late result (the wake guard), so anything still running is never read.
 
 ## Sub-masters
@@ -47,5 +49,5 @@ A helper starts its own helpers only for an L piece whose parts have their own f
 ## Advisor, stop rules, Muka notes
 
 - **Advisor:** main session only, before a risky approach or when the same error comes twice.
-- **Stop rules:** same error twice: change the approach; a helper 5+ minutes on one step: steer or replace it; user budget: 70% wrap up, 100% no new helpers.
+- **Stop rules:** same error twice: change the approach; a helper 5+ minutes on one step shows as STUCK on the panel: steer or replace it, and say so in the brief when a step is expected to run that long; user budget: 70% wrap up, 100% no new helpers.
 - **Muka notes** (after a tool result): follow them, no reply.

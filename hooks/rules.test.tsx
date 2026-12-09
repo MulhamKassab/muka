@@ -38,12 +38,14 @@ const PANE = {
 
 /** The rules every small chat got before the rule controller: this many characters. */
 const OLD_CORE_LENGTH = 5592
+/** The most the always-sent rules may be: 20% under the 5160 characters they were before the helpers skill. */
+const CORE_CAP = 4128
 
 // ---------------------------------------------------------------------------
 // The registry.
 
-test('the registry: nine rules, assembled into the full rules, the core and the large steps', () => {
-  expect(RULES.map(r => r.id)).toEqual(['size', 'large', 'helpers', 'models', 'submasters', 'verify', 'context', 'recover', 'questions'])
+test('the registry: ten rules, assembled into the full rules, the core and the large steps', () => {
+  expect(RULES.map(r => r.id)).toEqual(['size', 'large', 'helpers', 'models', 'submasters', 'verify', 'context', 'recover', 'questions', 'updates'])
   expect(RULES.filter(r => r.when === 'large').map(r => r.id)).toEqual(['large'])
   for (const r of RULES) expect(r.text.startsWith('## ')).toBe(true)
   // Every rule on: the exports as before.
@@ -58,24 +60,25 @@ test('the registry: nine rules, assembled into the full rules, the core and the 
   expect(MUKA_CORE.length).toBeLessThanOrEqual(OLD_CORE_LENGTH)
 })
 
-test('the core is at least 35% shorter than before the helper rules moved into the helpers skill, and keeps the hard numbers', () => {
-  // The core was 5160 characters; 35% shorter is 3354.
-  expect(MUKA_CORE.length).toBeLessThanOrEqual(3354)
+test('the core is at least 20% shorter than before the helper rules moved into the helpers skill, and keeps the hard numbers', () => {
+  // The core was 5160 characters. Its cap was 3354 (35% shorter) until the rules audit of 9 Dec 2026 gave each rule
+  // its reason and added the Updates rule (docs/decisions/0002); the cap is now 4128 (20% shorter).
+  expect(MUKA_CORE.length).toBeLessThanOrEqual(CORE_CAP)
   for (const part of [
     'S 0 helpers, M at most 3, L at most 6, in waves of at most 3',
-    'MUST name `model` and `effort` on every Agent call',
+    'Name `model` and `effort` on every Agent call',
     'at most 2, and at most two levels below the master',
     'at most 3 per wave, 6 in all',
     'Load the muka:helpers skill before starting a helper.',
     'the `verify` skill',
   ]) expect(MUKA_CORE).toContain(part)
-  // Each of the three helper rules points at the skill.
-  expect(MUKA_CORE.split('Load the muka:helpers skill').length - 1).toBe(3)
+  // The helpers rule points at the skill, once.
+  expect(MUKA_CORE.split('Load the muka:helpers skill').length - 1).toBe(1)
 })
 
 test('the new rule texts say what the rule controller asks', () => {
   const text = (id: string) => RULES.find(r => r.id === id)!.text
-  expect(text('models')).toMatch(/MUST name `model` and `effort` on every Agent call/)
+  expect(text('models')).toMatch(/Name `model` and `effort` on every Agent call/)
   expect(text('models')).toMatch(/default is a fallback/)
   expect(text('models')).toMatch(/On a real shortfall: effort up, then model\./)
   expect(text('models')).toContain('`opus`/`high` only for an L review or a bug that survived two fixes')
@@ -85,7 +88,7 @@ test('the new rule texts say what the rule controller asks', () => {
   expect(text('context')).toMatch(/fresh chat \(\/clear\)/)
   expect(text('recover')).toMatch(/two failed fixes of the same problem, stop patching: go back to the last good state \(git restore \/ rewind\)/)
   // The rules Muka checks say how.
-  expect(RULES.filter(r => r.check).map(r => r.id)).toEqual(['size', 'helpers', 'models', 'verify', 'context', 'recover'])
+  expect(RULES.filter(r => r.check).map(r => r.id)).toEqual(['size', 'helpers', 'models', 'verify', 'context', 'recover', 'updates'])
 })
 
 test('a rule switched off is left out of the core, the full rules and the large steps', () => {
@@ -142,12 +145,12 @@ test('a helper on its default model is marked DEFAULT in the agents console', ()
 test('the rules card: a row per rule, ON/OFF, and checked counts', () => {
   const c = rulesCard(RULES, ['context'], { models: 2, verify: 1 })
   expect(c.source.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true)
-  expect(c.alt).toBe('Rules: 8 of 9 on. Off: context. Checked: models 2, verify 1.')
-  expect(c.source).toContain('RULES · 8 OF 9 ON')
+  expect(c.alt).toBe('Rules: 9 of 10 on. Off: context. Checked: models 2, verify 1.')
+  expect(c.source).toContain('RULES · 9 OF 10 ON')
   expect(c.source).toContain('CHECKED · 3')
-  expect(c.source.match(/>ON<\/text>/g)).toHaveLength(8)
+  expect(c.source.match(/>ON<\/text>/g)).toHaveLength(9)
   expect(c.source.match(/>OFF<\/text>/g)).toHaveLength(1)
-  expect(c.source.match(/checked: \d/g)).toHaveLength(6)
+  expect(c.source.match(/checked: \d/g)).toHaveLength(7)
   // Strict XML: no double quote inside an attribute value, nothing unescaped.
   expect(c.source).not.toMatch(/="[^"]*"[^\s/>]/)
   expect(c.source).not.toMatch(/&(?!amp;|lt;|gt;|quot;|apos;|#)/)
@@ -232,16 +235,16 @@ test('/muka rules lists every rule with its state and checks; /muka rule rejects
   await start($)
   await muka($, 'rule recover off')
   const list = (await muka($, 'rules')).text
-  expect(list).toMatch(/^Muka rules \(on\); 8 of 9 switched on:/)
+  expect(list).toMatch(/^Muka rules \(on\); 9 of 10 switched on:/)
   expect(list).toMatch(/- ON  models: Models · checked: 0/)
   expect(list).toMatch(/- OFF recover: Recover · checked: 0/)
   expect(list).toMatch(/- ON  large: Large tasks: plan, then swarm \(large prompts\)\n/)
   expect(list).toMatch(/- ON  questions: Questions\n/)
   expect((await muka($, 'rule nope off')).text).toMatch(/^Muka has no rule nope\. The rules: size, large/)
   expect((await muka($, 'rule all off')).text).toMatch(/^Muka rules off: Size every task first, /)
-  expect((await muka($, 'rules')).text).toMatch(/0 of 9 switched on/)
+  expect((await muka($, 'rules')).text).toMatch(/0 of 10 switched on/)
   expect((await muka($, 'rules on')).text).toMatch(/^Muka rules on:/)
-  expect((await muka($, 'status')).text).toMatch(/- Rules switched on: 9 of 9/)
+  expect((await muka($, 'status')).text).toMatch(/- Rules switched on: 10 of 10/)
 })
 
 test('models: a helper started without a model is marked, counted, and its starter told', async ($, on) => {
@@ -346,7 +349,7 @@ test('the Rules view: a card, a switch per rule, All on and All off', async ($, 
   const desk = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await desk.press({ key: 'tab-rules' })
   const card = (await desk.findAll({ type: 'Svg' })).find(p => /^Rules:/.test(String(p.props.alt)))
-  expect(String(card?.props.alt)).toBe('Rules: 9 of 9 on. Checked: nothing yet.')
+  expect(String(card?.props.alt)).toBe('Rules: 10 of 10 on. Checked: nothing yet.')
   expect((await desk.find({ type: 'Button', key: 'rule-verify' }))?.props.variant).toBe('primary')
   await desk.press({ key: 'rule-verify' })
   expect((await desk.find({ type: 'Button', key: 'rule-verify' }))?.props.variant).toBe('secondary')
@@ -364,12 +367,13 @@ test('the Rules view: a card, a switch per rule, All on and All off', async ($, 
   await ui.unmount()
 })
 
-test('the main-model rule and the Muka-notes line are in the core, and the core is no longer than before', () => {
+test('the Muka-notes line is in the core, the Sonnet-chat hint is left to its note, and the core stays under its cap', () => {
   const text = (id: string) => RULES.find(r => r.id === id)!.text
-  expect(text('models')).toContain('Main chat: S work on Opus or Fable? Say in one line a Sonnet chat would do.')
+  // The hint is sent by the main-model note, once per session; as a line of the rule it would be said on every S task.
+  expect(text('models')).not.toContain('Main chat')
   expect(text('helpers')).toContain('Follow Muka notes without replying.')
   expect(MUKA_CORE).toContain('Follow Muka notes without replying.')
-  expect(MUKA_CORE.length).toBeLessThanOrEqual(3354)
+  expect(MUKA_CORE.length).toBeLessThanOrEqual(CORE_CAP)
 })
 
 test('the main-model check: only a task sized S on Opus or Fable, and only once', () => {

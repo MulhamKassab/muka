@@ -336,10 +336,14 @@ test('/muka context: tool results by kind, rules and notes, the engine total; re
   expect(text).toContain('- MCP tools: ~500')
   expect(text).toContain("- Agents' reports: ~250")
   expect(text).toContain('- Other tools: ~100')
-  // The rules block plus the notes sent so far (the size note): a short core now shows its exact count, so allow for the notes.
-  const shown = Number(/- Rules \+ Muka notes: ~(\d+)\n/.exec(text ?? '')?.[1] ?? 'NaN')
-  expect(shown).toBeGreaterThanOrEqual(Math.round(coreText().length / 4))
-  expect(shown).toBeLessThan(Math.round(coreText().length / 4) + 150)
+  // The rules block plus the notes sent so far (the size note), so allow for the notes. Under 1,000 tokens the line
+  // shows the exact count; from 1,000 it shows whole thousands ("~1k"), which the core reached with the rules audit of 9 Dec 2026.
+  const row = /- Rules \+ Muka notes: ~(\d+)(k?)\n/.exec(text ?? '')
+  const shown = Number(row?.[1] ?? 'NaN') * (row?.[2] ? 1000 : 1)
+  const core = Math.round(coreText().length / 4)
+  const asShown = (n: number) => (n >= 1000 ? Math.round(n / 1000) * 1000 : n)
+  expect(shown).toBeGreaterThanOrEqual(asShown(core))
+  expect(shown).toBeLessThanOrEqual(asShown(core + 149))
   expect(text).toMatch(/- other \(system prompt, tools, conversation\): ~\d+k/)
   // The view: a card on the desktop, text rows elsewhere.
   const desk = await mount($, 'desktop')

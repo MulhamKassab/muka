@@ -5,7 +5,7 @@ description: Prove a change works before calling it done. Use before saying a ta
 
 # Verify
 
-Never call work done on reading alone. Prove it ran, then say exactly what ran.
+"Done" means it ran. Prove the change ran, then say exactly what ran.
 
 ## 1. Find the commands
 
@@ -41,11 +41,13 @@ For a web or desktop app, a change to what a person sees or does is checked in t
 
 A CLI: run the changed command once with real arguments. A library: call the changed function from a short script or the REPL.
 
-## 4. Never
+## 4. Keep the checks honest
 
-- Never edit a test, a snapshot, a check or its data to make it pass.
-- Never skip, disable or loosen a check (`.skip`, `--no-verify`, a lower threshold) to get green.
-- Never report a check as passing that did not run.
+A check that was bent to pass tells the person nothing, so:
+
+- Fix a failing test in the code. Do not edit a test, a snapshot, a check or its data to get it to pass. A test that is itself wrong, or that pins behaviour the task changes on purpose, is changed openly: say which and why in the report.
+- Do not skip, disable or loosen a check (`.skip`, `--no-verify`, a lower threshold) to get green.
+- Do not report a check as passing that did not run.
 
 ## 5. Report
 
