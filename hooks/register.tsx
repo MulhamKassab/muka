@@ -3253,9 +3253,13 @@ const LIVE_NOTICE = 300
 export const redactSecrets = (text: string): string =>
   text
     .replace(/(https?:\/\/[^\s?#"'`]+)\?[^\s"'`]*/gi, '$1?…')
+    // The sign-in part of any address: postgres://name:password@host.
+    .replace(/\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s\/?#"'`@:]{0,200}:[^\s\/"'`@]{1,200}@/gi, '$1…@')
     .replace(/\bBearer\s+[^\s"'`]+/gi, 'Bearer …')
+    // A name that holds one of these words, as environment variables do: PGPASSWORD=…, AUTH_SECRET=…, RESEND_API_KEY=….
+    .replace(/\b([\w-]{0,40}?(?:api[_-]?key|access[_-]?key|private[_-]?key|token|secret|password|passwd|pwd|_pass)(?:[_-][\w-]{0,30})?["']?\s*[:=]\s*["']?)(?!…)[^\s"'`&,;]+/gi, '$1…')
     .replace(/\b(authorization|x-api-key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|token|secret|client[_-]?secret|password|passwd|pwd|cookie)(["']?\s*[:=]\s*["']?|\s+)(?!…)[^\s"'`&,;]+/gi, '$1$2…')
-    .replace(/\b(sk-|sk_live_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]{8,}/g, '…')
+    .replace(/\b(sk-|sk_live_|sk_test_|npg_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]{8,}/g, '…')
     .replace(/\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}\b/g, '…')
 
 /** The status file's content for one session: clipped and capped (12 helpers, 30 steps, 10 tools, 20 files, 10 alerts), with no diffs and no file contents. */
