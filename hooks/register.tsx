@@ -5203,7 +5203,8 @@ export const guardsOf = (value: string): string[] => {
 
 /** A record's file read into its parts. A file with nothing readable is still a record, listed by its name. */
 export const parseDecision = (file: string, raw: string): Decision => {
-  const text = raw.slice(0, 6000).replace(/\r\n?/g, '\n')
+  // A long run of blanks is folded: the field patterns below take time with the square of one.
+  const text = raw.slice(0, 6000).replace(/\r\n?/g, '\n').replace(/[ \t]{20,}/g, ' ')
   const stem = file.replace(/\.md$/i, '')
   const heading = /^#[ \t]+(.+?)[ \t]*$/m.exec(text)?.[1]
   const numbered = heading ? /^(?:ADR[- ]?)?(\d{1,5})[ \t]*[:.\-–—][ \t]*(.+)$/i.exec(heading) : null
@@ -5286,7 +5287,8 @@ export const structuralCommand = (cmd: string, isShell: boolean): string | undef
   return undefined
 }
 
-const decisionLabel = (d: Decision): string => clip(d.id ? d.id + ' ' + d.title : d.file, 70)
+// Its number or its file name, never its title: the title is a repository's own words, and a "Muka:" note is read as Muka's.
+const decisionLabel = (d: Decision): string => d.id || clip(d.file.replace(/[^\w.-]+/g, '-'), 40)
 
 /** The line a chat gets about a project's decision log, once. */
 export const decisionsNote = (name: string, dir: string, list: Decision[], now: number): string => {
