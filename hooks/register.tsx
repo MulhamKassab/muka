@@ -4341,7 +4341,7 @@ export const TRIM_MAX = 200_000
 const TRIM_KEEP = /error|fail|exception|warn|traceback|fatal|denied|not found/i
 const TRIM_LINES = 60
 const TRIM_LINE_CHARS = 240
-const TRIM_FILES = 30
+const TRIM_FILES = 100
 /** $.fs.write refuses more than 4 MiB; stay well under it (UTF-8 is up to 4 bytes a character). */
 const TRIM_SAVE_MAX = 1_000_000
 
@@ -4380,9 +4380,10 @@ export const trimSentence = (mode: TrimMode, limit: number): string =>
  * middle that looks like an error (at most 60, deduped), the last ~3,000, and
  * one line saying how much was cut and where the full text is. `savedAt` is
  * the file the full text went to; absent, the line says it was not saved.
+ * `tag` ends that file's first line, so a reader can tell when a later output took its place.
  * Text within `limit`, or one the cut would not shorten, comes back as it was.
  */
-export const trimOutput = (text: string, limit: number, savedAt?: string): string => {
+export const trimOutput = (text: string, limit: number, savedAt?: string, tag?: string): string => {
   if (text.length <= limit) return text
   const edge = Math.min(3000, Math.max(1, Math.floor(limit / 4)))
   let head = text.slice(0, edge)
@@ -4402,22 +4403,52 @@ export const trimOutput = (text: string, limit: number, savedAt?: string): strin
     if (found.length >= TRIM_LINES) break
   }
   const cut = text.length - head.length - tail.length
-  const note = `[Muka cut ${cut} characters (~${kTokens(Math.round(cut / 4))} tokens) from the middle of this output; ${savedAt ? `the full output is in ${savedAt}` : 'the full output was not saved'}]`
+  const note = `[Muka cut ${cut} characters (~${kTokens(Math.round(cut / 4))} tokens) from the middle of this output; ${savedAt ? `the full output is in ${savedAt}${tag ? ` (its first line ends with ${tag}; if it does not, a later output has replaced it)` : ''}` : 'the full output was not saved'}]`
   const out = [head, ...(found.length > 0 ? ['[lines from the cut part that look like errors:]', ...found] : []), note, tail].join('\n')
   return out.length < text.length ? out : text
 }
 
-/** Saves a full output to one of 30 rotating files under <home>/.claude/muka-outputs (the oldest is overwritten); the path, or undefined when it could not be saved. */
-const saveFullOutput = async ($: EngineInterface, tool: string, text: string): Promise<string | undefined> => {
+let trimNext = 0
+
+/**
+ * The next output number, shared by every chat on this computer. The store's
+ * versioned write makes it one chat's alone: two outputs trimmed at the same
+ * moment never take the same one. An engine without versioned values: the
+ * numbers differ within this chat only. Undefined when it could not be had.
+ */
+const claimTrimSlot = async ($: EngineInterface): Promise<number | undefined> => {
+  for (let tries = 0; tries < 8; tries++) {
+    const at = (await $.store.get('trimSlot', { isVersioned: true }).catch(() => undefined)) as unknown
+    const versioned = at as { value?: unknown; version?: unknown } | null | undefined
+    if (typeof versioned?.version !== 'number') {
+      // Nothing is awaited between reading the number and taking it.
+      const stored = Number(await $.store.get('trimSlot')) || 0
+      const n = Math.max(trimNext, stored)
+      trimNext = n + 1
+      await $.store.set('trimSlot', trimNext)
+      return n
+    }
+    const n = Number(versioned.value) || 0
+    if ((await $.store.set('trimSlot', n + 1, { ifVersion: versioned.version })).isSet) return n
+  }
+  return undefined
+}
+
+/**
+ * Saves a full output to one of 100 rotating files under <home>/.claude/muka-outputs (the oldest is
+ * overwritten): its path, and the tag its first line ends with; undefined when it could not be saved.
+ */
+const saveFullOutput = async ($: EngineInterface, tool: string, text: string): Promise<{ path: string; tag: string } | undefined> => {
   try {
     if (text.length > TRIM_SAVE_MAX) return undefined
     const home = await homeDir($)
     if (!home) return undefined
-    const n = Number(await $.store.get('trimSlot').catch(() => 0)) || 0
-    await $.store.set('trimSlot', n + 1)
+    const n = await claimTrimSlot($)
+    if (n === undefined) return undefined
     const path = `${home}/.claude/muka-outputs/output-${String((n % TRIM_FILES) + 1).padStart(2, '0')}.txt`
-    await $.fs.write(path, `# ${tool} output saved by Muka at ${new Date().toISOString()}\n${text}`)
-    return path
+    const tag = `${sessionId.slice(0, 8)}-${n + 1}`
+    await $.fs.write(path, `# ${tool} output saved by Muka at ${new Date().toISOString()} ${tag}\n${text}`)
+    return { path, tag }
   } catch {
     return undefined
   }
@@ -4435,7 +4466,8 @@ const trimShellResult = async ($: EngineInterface, tool: string, result: unknown
   for (const field of ['stdout', 'stderr'] as const) {
     const text = r[field]
     if (typeof text !== 'string' || text.length <= threshold) continue
-    const short = trimOutput(text, threshold, await saveFullOutput($, tool, text))
+    const kept = await saveFullOutput($, tool, text)
+    const short = trimOutput(text, threshold, kept?.path, kept?.tag)
     if (short.length >= text.length) continue
     next[field] = short
     saved += text.length - short.length

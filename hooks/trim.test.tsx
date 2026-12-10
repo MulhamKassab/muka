@@ -172,9 +172,11 @@ test('trim on: Bash and PowerShell results over the threshold come back trimmed,
   expect(r.result.stdout.length).toBeLessThan(9_000)
   expect(r.result.stdout).toContain('row 00000')
   expect(count(r.result.stdout, 'error: disk full')).toBe(1)
-  expect(r.result.stdout).toContain(`the full output is in ${HOME}/muka-outputs/output-01.txt]`)
+  const tag = /the full output is in \S+output-01\.txt \(its first line ends with (\S+); if it does not, a later output has replaced it\)\]/.exec(r.result.stdout)?.[1]
+  expect(tag).toMatch(/-1$/)
   const saved = files.get(`${HOME}/muka-outputs/output-01.txt`)!
   expect(saved.startsWith('# Bash output saved by Muka at ')).toBe(true)
+  expect(saved.split('\n')[0]!.endsWith(` ${tag}`)).toBe(true)
   expect(saved).toContain(bigOutput(30_000))
   // PowerShell, the next file.
   const p = await $.tool.call({ tool: 'PowerShell', command: 'build', size: 30_000 } as never)
@@ -199,7 +201,7 @@ test('trim on: Bash and PowerShell results over the threshold come back trimmed,
   expect(await alertCount($, 'Bash: build failed')).toBe(0)
 })
 
-test('the threshold: /muka trim <chars> sets it (1,000 to 200,000), keeps it, and the files rotate through 30 names', async ($, on) => {
+test('the threshold: /muka trim <chars> sets it (1,000 to 200,000), keeps it, and the files rotate through 100 names', async ($, on) => {
   const { files } = engine(on, { trim: true })
   await start($)
   expect((await muka($, 'trim 40000')).text).toBe('Muka trim threshold: 40000 characters. Output trimming is on.')
@@ -211,13 +213,23 @@ test('the threshold: /muka trim <chars> sets it (1,000 to 200,000), keeps it, an
   await start($)
   expect((await muka($, 'trim')).text).toMatch(/^Muka output trimming is on, over 40000 characters/)
   expect((await muka($, 'trim off')).text).toBe('Muka output trimming off: every result reaches the model whole.')
-  // 31 trimmed outputs: the 31st takes the first name again.
+  // 101 trimmed outputs (one came before): the last ones take the first names again.
   await muka($, 'trim on')
   await muka($, 'trim 1000')
-  for (let i = 0; i < 31; i++) await $.tool.call({ tool: 'Bash', command: `c${i}`, size: 2_000 } as never)
-  expect([...files.keys()].filter(k => k.includes('muka-outputs')).length).toBeLessThanOrEqual(31)
-  expect(files.has(`${HOME}/muka-outputs/output-30.txt`)).toBe(true)
-  expect(files.has(`${HOME}/muka-outputs/output-31.txt`)).toBe(false)
+  for (let i = 0; i < 101; i++) await $.tool.call({ tool: 'Bash', command: `c${i}`, size: 2_000 } as never)
+  expect([...files.keys()].filter(k => k.includes('muka-outputs')).length).toBeLessThanOrEqual(101)
+  expect(files.has(`${HOME}/muka-outputs/output-100.txt`)).toBe(true)
+  expect(files.has(`${HOME}/muka-outputs/output-101.txt`)).toBe(false)
+})
+
+test('outputs trimmed at the same moment each get a file of their own', async ($, on) => {
+  const { files } = engine(on, { trim: true })
+  await start($)
+  const all = await Promise.all(['a', 'b', 'c', 'd'].map(command => $.tool.call({ tool: 'Bash', command, size: 30_000 } as never)))
+  const paths = all.map(r => /the full output is in (\S+)/.exec(stdoutOf(r))?.[1])
+  expect(paths.every(p => p !== undefined)).toBe(true)
+  expect(new Set(paths).size).toBe(4)
+  expect([...files.keys()].filter(k => k.includes('muka-outputs'))).toHaveLength(4)
 })
 
 test('the saved counter feeds the log and the report line "Saved by Muka"; the notice names the tokens', async ($, on) => {
