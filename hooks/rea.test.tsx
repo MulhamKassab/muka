@@ -21,7 +21,7 @@ test('what REA prints is shown without colour codes, frames or npm warnings', ()
   expect(reaTail(out)).toBe('Claude Code\nAgent access: Claude Code\nRestart Claude Code to load REA.')
 })
 
-const engine = (on: On, files: Map<string, string>, runs: string[][], code: number) => {
+const engine = (on: On, files: Map<string, string>, runs: string[][], code: number, spawns: { cwd?: string; env?: Record<string, string> }[] = []) => {
   mock.store(on)
   mock.env(on, { USERPROFILE: 'C:\\Users\\tester', ComSpec: 'C:\\Windows\\system32\\cmd.exe' })
   mock.clock(on)
@@ -40,6 +40,7 @@ const engine = (on: On, files: Map<string, string>, runs: string[][], code: numb
   on('fs.exists', (_, e) => ({ value: files.has(norm(String((e as { path: string }).path))) }) as never)
   on('process.spawn', async function* (_, e) {
     runs.push([...(e as { argv: string[] }).argv])
+    spawns.push(e as never)
     yield { stream: 'stdout', text: '◆  Agent access: Claude Code\n└  Restart Claude Code to load REA.\n' } as never
     return { value: { code, signal: null } } as never
   })
@@ -48,7 +49,8 @@ const engine = (on: On, files: Map<string, string>, runs: string[][], code: numb
 test('/muka rea shows the status, and /muka rea setup runs REA setup for Claude Code in the background', async ($, on) => {
   const files = new Map<string, string>([['C:/Users/tester/.claude.json', JSON.stringify({ mcpServers: {} })]])
   const runs: string[][] = []
-  engine(on, files, runs, 0)
+  const spawns: { cwd?: string; env?: Record<string, string> }[] = []
+  engine(on, files, runs, 0, spawns)
   await $.session.start({ cwd: 'C:\\work', surface: 'terminal', isInteractive: true } as never)
   const before = await $.command.run({ command: 'muka', args: 'rea' } as never)
   expect(before.text).toMatch(/Tools registered with Claude Code: no/)
@@ -62,6 +64,9 @@ test('/muka rea shows the status, and /muka rea setup runs REA setup for Claude 
   let after = await $.command.run({ command: 'muka', args: 'rea' } as never)
   for (let i = 0; i < 50 && /still running/.test(after.text ?? ''); i++) after = await $.command.run({ command: 'muka', args: 'rea' } as never)
   expect(runs[0]!.at(-1)).toBe('npx -y rea-agents@latest setup --client claude_code --yes')
+  // Never in the project's folder: its .npmrc, node_modules or a planted npx.cmd could choose what runs.
+  expect(spawns[0]!.cwd).toBe('C:/Users/tester')
+  expect(spawns[0]!.env).toEqual({ NoDefaultCurrentDirectoryInExePath: '1' })
   expect(after.text).toMatch(/Tools registered with Claude Code: yes/)
   expect(after.text).toMatch(/Skill installed: yes/)
   expect(after.text).toMatch(/Last setup: done/)

@@ -5857,7 +5857,10 @@ const startRea = async ($: EngineInterface, action: ReaRun['action']): Promise<s
   void (async () => {
     let out = ''
     try {
-      const child = $.process.spawn({ argv: reaArgv(comspec, args) })
+      // In your home folder, never the project's: npx reads a project's .npmrc and node_modules, and cmd.exe would run an npx.cmd lying there.
+      const home = await homeDir($)
+      if (!home) throw new Error('could not find your home folder (USERPROFILE or HOME)')
+      const child = $.process.spawn({ argv: reaArgv(comspec, args), cwd: home, env: { NoDefaultCurrentDirectoryInExePath: '1' } })
       for await (const piece of child) out += piece.text
       const end = await child.result
       run.ok = end.code === 0
