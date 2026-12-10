@@ -3678,7 +3678,7 @@ export const webhookRequest = (url: string, title: string, body: string, at: num
   const host = (/^https:\/\/([^/:]+)/i.exec(url)?.[1] ?? '').toLowerCase()
   const is = (domain: string): boolean => host === domain || host.endsWith(`.${domain}`)
   if (is('ntfy.sh') || host.startsWith('ntfy.')) return { headers: { Title: title, 'Content-Type': 'text/plain; charset=utf-8' }, body }
-  if (is('discord.com') || is('discordapp.com')) return { headers: JSON_HEADERS, body: JSON.stringify({ content: `**${title}**: ${body}` }) }
+  if (is('discord.com') || is('discordapp.com')) return { headers: JSON_HEADERS, body: JSON.stringify({ content: `**${title}**: ${body}`, allowed_mentions: { parse: [] } }) }
   if (host === 'hooks.slack.com') return { headers: JSON_HEADERS, body: JSON.stringify({ text: `*${title}*: ${body}` }) }
   return { headers: JSON_HEADERS, body: JSON.stringify({ title, body, source: 'Muka', at }) }
 }
