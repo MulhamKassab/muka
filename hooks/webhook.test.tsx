@@ -29,7 +29,7 @@ test('each service gets its own shape; a look-alike host gets the plain one', ()
   const ntfy = webhookRequest(NTFY, 'Muka', 'A task finished', T0)
   expect(ntfy.body).toBe('A task finished')
   expect(ntfy.headers.Title).toBe('Muka')
-  expect(JSON.parse(webhookRequest('https://discord.com/api/webhooks/1/x', 'Muka', 'hi', T0).body)).toEqual({ content: '**Muka**: hi' })
+  expect(JSON.parse(webhookRequest('https://discord.com/api/webhooks/1/x', 'Muka', 'hi', T0).body)).toEqual({ content: '**Muka**: hi', allowed_mentions: { parse: [] } })
   expect(JSON.parse(webhookRequest('https://hooks.slack.com/services/a', 'Muka', 'hi', T0).body)).toEqual({ text: '*Muka*: hi' })
   // A host that only contains a service's name is not that service.
   expect(JSON.parse(webhookRequest('https://notntfy.sh.example.com/x', 'Muka', 'hi', T0).body)).toEqual({ title: 'Muka', body: 'hi', source: 'Muka', at: T0 })

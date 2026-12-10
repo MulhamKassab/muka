@@ -3253,9 +3253,13 @@ const LIVE_NOTICE = 300
 export const redactSecrets = (text: string): string =>
   text
     .replace(/(https?:\/\/[^\s?#"'`]+)\?[^\s"'`]*/gi, '$1?…')
+    // The sign-in part of any address: postgres://name:password@host.
+    .replace(/\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s\/?#"'`@:]{0,200}:[^\s\/"'`@]{1,200}@/gi, '$1…@')
     .replace(/\bBearer\s+[^\s"'`]+/gi, 'Bearer …')
+    // A name that holds one of these words, as environment variables do: PGPASSWORD=…, AUTH_SECRET=…, RESEND_API_KEY=….
+    .replace(/\b([\w-]{0,40}?(?:api[_-]?key|access[_-]?key|private[_-]?key|token|secret|password|passwd|pwd|_pass)(?:[_-][\w-]{0,30})?["']?\s*[:=]\s*["']?)(?!…)[^\s"'`&,;]+/gi, '$1…')
     .replace(/\b(authorization|x-api-key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|token|secret|client[_-]?secret|password|passwd|pwd|cookie)(["']?\s*[:=]\s*["']?|\s+)(?!…)[^\s"'`&,;]+/gi, '$1$2…')
-    .replace(/\b(sk-|sk_live_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]{8,}/g, '…')
+    .replace(/\b(sk-|sk_live_|sk_test_|npg_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]{8,}/g, '…')
     .replace(/\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}\b/g, '…')
 
 /** The status file's content for one session: clipped and capped (12 helpers, 30 steps, 10 tools, 20 files, 10 alerts), with no diffs and no file contents. */
@@ -3292,7 +3296,7 @@ export const liveStatus = (input: {
     helpers: list.slice(-12).map(a => ({
       id: a.id,
       type: clip(a.type, 60),
-      description: clip(redactSecrets(clean(a.description)), LIVE_LABEL),
+      description: clip(redactSecrets(clip(clean(a.description), 400)), LIVE_LABEL),
       model: a.model,
       ...(a.effort !== undefined ? { effort: a.effort } : {}),
       status: a.status,
@@ -3674,7 +3678,7 @@ export const webhookRequest = (url: string, title: string, body: string, at: num
   const host = (/^https:\/\/([^/:]+)/i.exec(url)?.[1] ?? '').toLowerCase()
   const is = (domain: string): boolean => host === domain || host.endsWith(`.${domain}`)
   if (is('ntfy.sh') || host.startsWith('ntfy.')) return { headers: { Title: title, 'Content-Type': 'text/plain; charset=utf-8' }, body }
-  if (is('discord.com') || is('discordapp.com')) return { headers: JSON_HEADERS, body: JSON.stringify({ content: `**${title}**: ${body}` }) }
+  if (is('discord.com') || is('discordapp.com')) return { headers: JSON_HEADERS, body: JSON.stringify({ content: `**${title}**: ${body}`, allowed_mentions: { parse: [] } }) }
   if (host === 'hooks.slack.com') return { headers: JSON_HEADERS, body: JSON.stringify({ text: `*${title}*: ${body}` }) }
   return { headers: JSON_HEADERS, body: JSON.stringify({ title, body, source: 'Muka', at }) }
 }
@@ -4337,7 +4341,7 @@ export const TRIM_MAX = 200_000
 const TRIM_KEEP = /error|fail|exception|warn|traceback|fatal|denied|not found/i
 const TRIM_LINES = 60
 const TRIM_LINE_CHARS = 240
-const TRIM_FILES = 30
+const TRIM_FILES = 100
 /** $.fs.write refuses more than 4 MiB; stay well under it (UTF-8 is up to 4 bytes a character). */
 const TRIM_SAVE_MAX = 1_000_000
 
@@ -4376,9 +4380,10 @@ export const trimSentence = (mode: TrimMode, limit: number): string =>
  * middle that looks like an error (at most 60, deduped), the last ~3,000, and
  * one line saying how much was cut and where the full text is. `savedAt` is
  * the file the full text went to; absent, the line says it was not saved.
+ * `tag` ends that file's first line, so a reader can tell when a later output took its place.
  * Text within `limit`, or one the cut would not shorten, comes back as it was.
  */
-export const trimOutput = (text: string, limit: number, savedAt?: string): string => {
+export const trimOutput = (text: string, limit: number, savedAt?: string, tag?: string): string => {
   if (text.length <= limit) return text
   const edge = Math.min(3000, Math.max(1, Math.floor(limit / 4)))
   let head = text.slice(0, edge)
@@ -4398,22 +4403,52 @@ export const trimOutput = (text: string, limit: number, savedAt?: string): strin
     if (found.length >= TRIM_LINES) break
   }
   const cut = text.length - head.length - tail.length
-  const note = `[Muka cut ${cut} characters (~${kTokens(Math.round(cut / 4))} tokens) from the middle of this output; ${savedAt ? `the full output is in ${savedAt}` : 'the full output was not saved'}]`
+  const note = `[Muka cut ${cut} characters (~${kTokens(Math.round(cut / 4))} tokens) from the middle of this output; ${savedAt ? `the full output is in ${savedAt}${tag ? ` (its first line ends with ${tag}; if it does not, a later output has replaced it)` : ''}` : 'the full output was not saved'}]`
   const out = [head, ...(found.length > 0 ? ['[lines from the cut part that look like errors:]', ...found] : []), note, tail].join('\n')
   return out.length < text.length ? out : text
 }
 
-/** Saves a full output to one of 30 rotating files under <home>/.claude/muka-outputs (the oldest is overwritten); the path, or undefined when it could not be saved. */
-const saveFullOutput = async ($: EngineInterface, tool: string, text: string): Promise<string | undefined> => {
+let trimNext = 0
+
+/**
+ * The next output number, shared by every chat on this computer. The store's
+ * versioned write makes it one chat's alone: two outputs trimmed at the same
+ * moment never take the same one. An engine without versioned values: the
+ * numbers differ within this chat only. Undefined when it could not be had.
+ */
+const claimTrimSlot = async ($: EngineInterface): Promise<number | undefined> => {
+  for (let tries = 0; tries < 8; tries++) {
+    const at = (await $.store.get('trimSlot', { isVersioned: true }).catch(() => undefined)) as unknown
+    const versioned = at as { value?: unknown; version?: unknown } | null | undefined
+    if (typeof versioned?.version !== 'number') {
+      const stored = Number(await $.store.get('trimSlot')) || 0
+      // Nothing is awaited between these two lines, so no other output of this chat gets in.
+      const n = Math.max(trimNext, stored)
+      trimNext = n + 1
+      await $.store.set('trimSlot', trimNext)
+      return n
+    }
+    const n = Number(versioned.value) || 0
+    if ((await $.store.set('trimSlot', n + 1, { ifVersion: versioned.version })).isSet) return n
+  }
+  return undefined
+}
+
+/**
+ * Saves a full output to one of 100 rotating files under <home>/.claude/muka-outputs (the oldest is
+ * overwritten): its path, and the tag its first line ends with; undefined when it could not be saved.
+ */
+const saveFullOutput = async ($: EngineInterface, tool: string, text: string): Promise<{ path: string; tag: string } | undefined> => {
   try {
     if (text.length > TRIM_SAVE_MAX) return undefined
     const home = await homeDir($)
     if (!home) return undefined
-    const n = Number(await $.store.get('trimSlot').catch(() => 0)) || 0
-    await $.store.set('trimSlot', n + 1)
+    const n = await claimTrimSlot($)
+    if (n === undefined) return undefined
     const path = `${home}/.claude/muka-outputs/output-${String((n % TRIM_FILES) + 1).padStart(2, '0')}.txt`
-    await $.fs.write(path, `# ${tool} output saved by Muka at ${new Date().toISOString()}\n${text}`)
-    return path
+    const tag = `${sessionId.slice(0, 8)}-${n + 1}`
+    await $.fs.write(path, `# ${tool} output saved by Muka at ${new Date().toISOString()} ${tag}\n${text}`)
+    return { path, tag }
   } catch {
     return undefined
   }
@@ -4431,7 +4466,8 @@ const trimShellResult = async ($: EngineInterface, tool: string, result: unknown
   for (const field of ['stdout', 'stderr'] as const) {
     const text = r[field]
     if (typeof text !== 'string' || text.length <= threshold) continue
-    const short = trimOutput(text, threshold, await saveFullOutput($, tool, text))
+    const kept = await saveFullOutput($, tool, text)
+    const short = trimOutput(text, threshold, kept?.path, kept?.tag)
     if (short.length >= text.length) continue
     next[field] = short
     saved += text.length - short.length
@@ -5199,7 +5235,8 @@ export const guardsOf = (value: string): string[] => {
 
 /** A record's file read into its parts. A file with nothing readable is still a record, listed by its name. */
 export const parseDecision = (file: string, raw: string): Decision => {
-  const text = raw.slice(0, 6000).replace(/\r\n?/g, '\n')
+  // A long run of blanks is folded: the field patterns below take time with the square of one.
+  const text = raw.slice(0, 6000).replace(/\r\n?/g, '\n').replace(/[ \t]{20,}/g, ' ')
   const stem = file.replace(/\.md$/i, '')
   const heading = /^#[ \t]+(.+?)[ \t]*$/m.exec(text)?.[1]
   const numbered = heading ? /^(?:ADR[- ]?)?(\d{1,5})[ \t]*[:.\-–—][ \t]*(.+)$/i.exec(heading) : null
@@ -5240,6 +5277,9 @@ export const reviewOnly = (d: Decision): boolean =>
 /** The start of the refusal that holds the first edit of a file a record names under "Enforced by". */
 export const HOLD_DENY = 'Muka held this edit once'
 
+/** A file name as a Muka note may carry it: one word, so a repository's own words cannot read as Muka's. */
+const plainName = (file: string, n: number): string => clip(file.replace(/[^\w.-]+/g, '-'), n)
+
 /** What the held call is told. */
 export const guardNote = (file: string, records: Decision[], dir: string): string =>
   HOLD_DENY +
@@ -5247,7 +5287,7 @@ export const guardNote = (file: string, records: Decision[], dir: string): strin
   file +
   ' enforces ' +
   (records.length === 1 ? 'decision ' : 'decisions ') +
-  records.map(d => (d.id ? d.id + ' (' + dir + '/' + d.file + ')' : dir + '/' + d.file)).join(' and ') +
+  records.map(d => ({ id: d.id, at: dir + '/' + plainName(d.file, 80) })).map(d => (d.id ? d.id + ' (' + d.at + ')' : d.at)).join(' and ') +
   '. Adding to it, or changing it so that it stays as strict, is ordinary work: make the same call again. Loosening or removing what it checks changes the decision itself: do that only if the user asked for it, and say in your final message what changed in it and why.'
 
 /**
@@ -5282,7 +5322,8 @@ export const structuralCommand = (cmd: string, isShell: boolean): string | undef
   return undefined
 }
 
-const decisionLabel = (d: Decision): string => clip(d.id ? d.id + ' ' + d.title : d.file, 70)
+// Its number or its file name, never its title: the title is a repository's own words, and a "Muka:" note is read as Muka's.
+const decisionLabel = (d: Decision): string => d.id || plainName(d.file, 40)
 
 /** The line a chat gets about a project's decision log, once. */
 export const decisionsNote = (name: string, dir: string, list: Decision[], now: number): string => {
@@ -5853,7 +5894,10 @@ const startRea = async ($: EngineInterface, action: ReaRun['action']): Promise<s
   void (async () => {
     let out = ''
     try {
-      const child = $.process.spawn({ argv: reaArgv(comspec, args) })
+      // In your home folder, never the project's: npx reads a project's .npmrc and node_modules, and cmd.exe would run an npx.cmd lying there.
+      const home = await homeDir($)
+      if (!home) throw new Error('could not find your home folder (USERPROFILE or HOME)')
+      const child = $.process.spawn({ argv: reaArgv(comspec, args), cwd: home, env: { NoDefaultCurrentDirectoryInExePath: '1' } })
       for await (const piece of child) out += piece.text
       const end = await child.result
       run.ok = end.code === 0

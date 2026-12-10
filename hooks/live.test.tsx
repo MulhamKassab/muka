@@ -150,6 +150,19 @@ test('secrets in labels, prompts and alerts are masked before the phone sees the
   expect(r('git push --token ghp_abcdefghijklmnop1234')).not.toContain('ghp_abcdefghijklmnop1234')
   expect(r('set password: "p4ss!word"')).not.toContain('p4ss')
   expect(r('aws AKIAIOSFODNN7EXAMPLE s3 ls')).not.toContain('AKIAIOSFODNN7EXAMPLE')
+  // Names as environment variables spell them, and the sign-in part of an address.
+  for (const [line, bad] of [
+    ['PGPASSWORD=hunter2 psql -c x', 'hunter2'],
+    ['AUTH_SECRET=abc123 npm start', 'abc123'],
+    ['RESEND_API_KEY=re_abc npm start', 're_abc'],
+    ['SMTP_PASS=qq1 run', 'qq1'],
+    ['$env:STRIPE_SECRET_KEY="aa11"', 'aa11'],
+    ['psql postgres://app:s3cret@db.host/main', 's3cret'],
+    ['git clone https://me:pw1234@host/x', 'pw1234'],
+    ['got npg_AbCd1234Ef', 'AbCd1234Ef'],
+  ] as const) expect(r(line)).not.toContain(bad)
+  expect(r('psql postgres://app:s3cret@db.host/main')).toBe('psql postgres://…@db.host/main')
+  for (const plain of ['max_tokens: 5', '12 passed: 0 failed', 'git@github.com:a/b', 'http://localhost:3000/@scope/x']) expect(r(plain)).toBe(plain)
   expect(r('blob a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6')).toBe('blob …')
   // Ordinary steps pass through.
   expect(r('npm test -- src/mailer.test.ts')).toBe('npm test -- src/mailer.test.ts')
