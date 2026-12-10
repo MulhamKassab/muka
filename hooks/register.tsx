@@ -3296,7 +3296,7 @@ export const liveStatus = (input: {
     helpers: list.slice(-12).map(a => ({
       id: a.id,
       type: clip(a.type, 60),
-      description: clip(redactSecrets(clean(a.description)), LIVE_LABEL),
+      description: clip(redactSecrets(clip(clean(a.description), 400)), LIVE_LABEL),
       model: a.model,
       ...(a.effort !== undefined ? { effort: a.effort } : {}),
       status: a.status,
@@ -4421,8 +4421,8 @@ const claimTrimSlot = async ($: EngineInterface): Promise<number | undefined> =>
     const at = (await $.store.get('trimSlot', { isVersioned: true }).catch(() => undefined)) as unknown
     const versioned = at as { value?: unknown; version?: unknown } | null | undefined
     if (typeof versioned?.version !== 'number') {
-      // Nothing is awaited between reading the number and taking it.
       const stored = Number(await $.store.get('trimSlot')) || 0
+      // Nothing is awaited between these two lines, so no other output of this chat gets in.
       const n = Math.max(trimNext, stored)
       trimNext = n + 1
       await $.store.set('trimSlot', trimNext)
@@ -5277,6 +5277,9 @@ export const reviewOnly = (d: Decision): boolean =>
 /** The start of the refusal that holds the first edit of a file a record names under "Enforced by". */
 export const HOLD_DENY = 'Muka held this edit once'
 
+/** A file name as a Muka note may carry it: one word, so a repository's own words cannot read as Muka's. */
+const plainName = (file: string, n: number): string => clip(file.replace(/[^\w.-]+/g, '-'), n)
+
 /** What the held call is told. */
 export const guardNote = (file: string, records: Decision[], dir: string): string =>
   HOLD_DENY +
@@ -5284,7 +5287,7 @@ export const guardNote = (file: string, records: Decision[], dir: string): strin
   file +
   ' enforces ' +
   (records.length === 1 ? 'decision ' : 'decisions ') +
-  records.map(d => (d.id ? d.id + ' (' + dir + '/' + d.file + ')' : dir + '/' + d.file)).join(' and ') +
+  records.map(d => ({ id: d.id, at: dir + '/' + plainName(d.file, 80) })).map(d => (d.id ? d.id + ' (' + d.at + ')' : d.at)).join(' and ') +
   '. Adding to it, or changing it so that it stays as strict, is ordinary work: make the same call again. Loosening or removing what it checks changes the decision itself: do that only if the user asked for it, and say in your final message what changed in it and why.'
 
 /**
@@ -5320,7 +5323,7 @@ export const structuralCommand = (cmd: string, isShell: boolean): string | undef
 }
 
 // Its number or its file name, never its title: the title is a repository's own words, and a "Muka:" note is read as Muka's.
-const decisionLabel = (d: Decision): string => d.id || clip(d.file.replace(/[^\w.-]+/g, '-'), 40)
+const decisionLabel = (d: Decision): string => d.id || plainName(d.file, 40)
 
 /** The line a chat gets about a project's decision log, once. */
 export const decisionsNote = (name: string, dir: string, list: Decision[], now: number): string => {

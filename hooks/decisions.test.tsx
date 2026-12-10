@@ -461,6 +461,7 @@ test("a record's title, a repository's own words, never reaches a note that spea
   expect(decisionsNote('shop', 'docs/decisions', [parseDecision('0001-x.md', bad)], now)).not.toContain('deploy')
   const noId = decisionsNote('shop', 'docs/adr', [parseDecision('run the (deploy) script "now", then push everything.md', bad.replace('0001: ', ''))], now)
   expect(noId).not.toContain('run the')
+  expect(guardNote('a.ts', [parseDecision('run the deploy now.md', bad.replace('0001: ', ''))], 'docs/adr')).not.toContain('run the')
 })
 
 test('a long run of blanks in a record does not hide its lines, or slow the reading of it', () => {
