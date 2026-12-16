@@ -92,7 +92,7 @@ export const RULES: Rule[] = [
     id: 'models',
     title: 'Models',
     when: 'always',
-    check: 'A helper started without a model is marked DEFAULT in the agents console, and its starter is told to name one; one started with a model but no effort brings one note per prompt; an Explore started on Opus or Fable brings a note that reading runs on Haiku; a task sized S on an Opus or Fable main chat brings one note per session to point the user at a Sonnet chat.',
+    check: 'A helper started without a model is marked DEFAULT in the agents console, and its starter is told to name one; one started with a model but no effort brings one note per prompt; an Explore started on Opus or Fable brings a note that reading runs on Haiku; a size that clearly does not fit the main chat model (S on Opus or Fable, M on Haiku, L on Haiku or Sonnet) stops Main once per chat to hand the user the right model, effort and a prompt to paste, and "stay" keeps it here; M on Fable brings one note per session.',
     text: [
       '## Models',
       '',
@@ -4027,8 +4027,7 @@ const guard = async ($: EngineInterface, e: { tool: string; command: string; age
   const summary = await blastSummary($, plans).catch(() => clip(clean(plans.map(p => p.command).join('; ')), 200))
   // Someone can be asked at the terminal's prompt, in the desktop app or an
   // IDE, or wherever a surface (a phone) is attached; a plain -p run has none.
-  const canAsk =
-    isInteractive || (entrypoint !== undefined && ASKING_HOSTS.test(entrypoint)) || (await $.session.surfaces().catch(() => [])).length > 0
+  const canAsk = await someoneToAsk($)
   if (!isGuardOn || !canAsk) {
     await addNotice($, 'delete-unasked', who, `${summary} (ran without asking: ${!isGuardOn ? 'the guard is off' : 'no one to ask'})`).catch(() => undefined)
     return undefined
@@ -4747,6 +4746,12 @@ let sizeRuleNoted = false
 let mainModelNoted = false
 /** That note while it waits for Main's next tool result: one still waiting at a new prompt is dropped, not told about the wrong task. */
 let mainModelPending: string | undefined
+/** The model check's stop (docs/decisions/0004): whether this chat had its one stop, whether the user said "stay", and the refusal waiting for Main's next tool call this prompt. */
+let modelStopUsed = false
+let modelStay = false
+/** Whether the last prompt was stopped: only the reply right after a stop can say "stay" in a word. */
+let modelStopFresh = false
+let modelStopPending: { text: string; fit: ModelFit } | undefined
 /** How much of a streaming answer is searched for its size line; the whole answer is read when the step ends. */
 const SIZE_SNIFF_CHARS = 4000
 
@@ -4758,19 +4763,74 @@ export const reuseNote = (type: string): string =>
 export const exploreModelNote = (model: string): string =>
   `Muka: Explore only reads, and reading runs on haiku (low effort), not ${model}. Start it on haiku next time.`
 
-/**
- * The models rule's main-chat check: a task sized S while Main runs on Opus or
- * Fable. Sonnet costs half of Opus and a quarter of Fable at API prices.
- */
-export const mainModelNote = (f: 'opus' | 'fable'): string =>
-  `Muka: you sized this task S and this chat runs on ${f === 'fable' ? 'Fable' : 'Opus'}. Do it here, and tell the user in one line that routine S work costs about ${f === 'fable' ? 'a quarter' : 'half'} as much in a new Sonnet chat (not /model sonnet here: a model switch re-writes this chat's whole cache).`
+/** The model families, cheapest first. */
+type Family = 'haiku' | 'sonnet' | 'opus' | 'fable'
+const FAMILY_NAME: Record<Family, string> = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' }
 
-/** Whether a task sized S on an Opus or Fable main chat needs the main-model note: only once per session. */
-export const mainModelDue = (size: string | undefined, model: string | undefined, noted: boolean): 'opus' | 'fable' | undefined => {
-  if (noted || size !== 'S') return undefined
-  const f = family(model)
-  return f === 'opus' || f === 'fable' ? f : undefined
+/** What the models rule's main-chat check makes of a size on a model: a stop for a clear mismatch, a note for one step over. */
+export type ModelFit = { kind: 'stop' | 'note'; size: string; from: Family; to: Family; effort: 'medium' | 'high' }
+
+/**
+ * The models rule's main-chat check (docs/decisions/0004): the size Main gave
+ * against the chat's model. S on Opus or Fable and M on Haiku stop for Sonnet
+ * at medium effort; L on Haiku or Sonnet stops for Opus at high effort; M on
+ * Fable is one step over and only noted. Anything else fits.
+ */
+export const modelFit = (size: string | undefined, model: string | undefined): ModelFit | undefined => {
+  const from = family(model) as Family | undefined
+  if (!from || !size) return undefined
+  if (size === 'S' && (from === 'opus' || from === 'fable')) return { kind: 'stop', size, from, to: 'sonnet', effort: 'medium' }
+  if (size === 'M' && from === 'haiku') return { kind: 'stop', size, from, to: 'sonnet', effort: 'medium' }
+  if (size === 'M' && from === 'fable') return { kind: 'note', size, from, to: 'opus', effort: 'high' }
+  if (size === 'L' && (from === 'haiku' || from === 'sonnet')) return { kind: 'stop', size, from, to: 'opus', effort: 'high' }
+  return undefined
 }
+
+/** The fitting model's price as a share of the chat's, in words, from the output prices. */
+const priceShare = (from: Family, to: Family): string => {
+  const r = (PRICES[to]?.[1] ?? 1) / (PRICES[from]?.[1] ?? 1)
+  return r <= 0.3 ? 'a quarter' : r <= 0.4 ? 'a third' : r <= 0.6 ? 'half' : 'less'
+}
+
+/** The note for a one-step mismatch, or a stop that cannot be made: Main does the work here and tells the user in one line. */
+export const mainModelNote = (fit: ModelFit): string =>
+  `Muka: you sized this task ${fit.size} and this chat runs on ${FAMILY_NAME[fit.from]}. Do it here, and tell the user in one line that ${fit.size} work like this fits ${FAMILY_NAME[fit.to]} at ${fit.effort} effort in a new chat (not /model here: a model switch re-reads this chat's whole history at the new price).`
+
+/** The start of the refusal that stops Main for a clear model mismatch. */
+export const MODEL_STOP = 'Muka model check'
+
+/** The refusal on Main's first tool call after a clear mismatch: what to write instead of starting the work. */
+export const modelStopText = (fit: ModelFit, effort?: string): string => {
+  const here = `${FAMILY_NAME[fit.from]}${effort ? ` at ${effort} effort` : ''}`
+  const fits = `${FAMILY_NAME[fit.to]} at ${fit.effort} effort`
+  const down = (PRICES[fit.to]?.[1] ?? 0) < (PRICES[fit.from]?.[1] ?? 0)
+  const why = down
+    ? `${fits} does ${fit.size} work well for about ${priceShare(fit.from, fit.to)} of the cost.`
+    : `${fit.size} work needs ${fits}: ${FAMILY_NAME[fit.from]} plans, splits and reviews work this size less well.`
+  const careful = down
+    ? ' First decide whether this task is risky: it changes production data or a live database, moves money or touches payments, deletes data, or changes security, sign-in or secrets. A risky task is never handed to a cheaper model: if it is one, say so in one line and make the same call again.'
+    : ''
+  return `${MODEL_STOP}: you sized this task ${fit.size} and this chat runs on ${here}. ${why} Do not start the work.${careful} ${down ? 'Otherwise, end' : 'End'} your turn with:
+1. One line: the size, and that ${fits} fits, with the reason in a few words.
+2. How to switch: start a new chat on ${FAMILY_NAME[fit.to]}, set the effort to ${fit.effort}, and paste the prompt below. Not /model in this chat: that re-reads the whole chat at the new price.
+3. The prompt, in one fenced block, written for a chat that knows nothing of this one: the goal; the repository or folder and the files; the decisions and limits from this chat that it needs; what done looks like and how to test it; and "Size: ${fit.size}".
+4. One line: reply "stay" to do it here on ${FAMILY_NAME[fit.from]} instead.`
+}
+
+/**
+ * Whether a prompt keeps the work on this chat's model. The reply right after a
+ * stop does when it is short and says "stay" or "do it here"; at any time,
+ * "stay on this model" or "keep this model" does.
+ */
+export const saysStay = (text: string, afterStop: boolean): boolean => {
+  const t = text.trim()
+  if (/\b(stay on|keep) this model\b/i.test(t)) return true
+  return afterStop && t.length <= 120 && /\b(stay|do it here|keep (it|going) here|here anyway|continue here)\b/i.test(t)
+}
+
+/** Whether a person can answer here: the terminal's prompt, the desktop app or an IDE, or an attached surface (a phone); a plain -p run has none. */
+const someoneToAsk = async ($: EngineInterface): Promise<boolean> =>
+  isInteractive || (entrypoint !== undefined && ASKING_HOSTS.test(entrypoint)) || (await $.session.surfaces().catch(() => [])).length > 0
 
 /** The size rule's note for a helper beyond what the size allows, quoting the rule. */
 export const sizeHelperNote = (size: 'S' | 'M'): string =>
@@ -6556,6 +6616,10 @@ export const register: Register = on => {
     sizeRuleNoted = false
     mainModelNoted = false
     mainModelPending = undefined
+    modelStopUsed = false
+    modelStay = false
+    modelStopFresh = false
+    modelStopPending = undefined
     longSeen.clear()
     // The prompt cache: a session.start that finds a turn already behind it is a reload (or a toggle) that may have changed the prompt prefix.
     const storedTtl = await $.store.get('cacheTtlMin').catch(() => undefined)
@@ -6645,6 +6709,11 @@ export const register: Register = on => {
     try {
       if (e.command === undefined && e.isMeta !== true) {
         const extra = pendingPrompt.splice(0)
+        // The models rule: the user keeps the work on this chat's model.
+        if (!isInjected(e.text)) {
+          if (!modelStay && saysStay(e.text, modelStopFresh)) modelStay = true
+          modelStopFresh = false
+        }
         // A budget the user set: told once per conversation, and again when it changes.
         if (defaultBudget === undefined) budgetTold = undefined
         else if (defaultBudget !== budgetTold && !isInjected(e.text)) {
@@ -6999,6 +7068,15 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     } catch {
       // Best effort: a record that cannot be read holds nothing.
     }
+    // The models rule: Main's first tool call after a size that clearly does not fit this chat's model is refused, once per chat.
+    if (held === undefined && e.agentId === undefined && modelStopPending !== undefined && ruleOn('models')) {
+      const stop = modelStopPending
+      modelStopPending = undefined
+      modelStopUsed = true
+      modelStopFresh = true
+      held = stop.text
+      await ruleHit($, 'models', 'Main', `stopped: task sized ${stop.fit.size} on ${stop.fit.from}, it fits ${stop.fit.to} at ${stop.fit.effort} effort`).catch(() => undefined)
+    }
     let ran: Awaited<ReturnType<typeof next>>
     try {
       ran = held === undefined ? await next(e) : ({ deny: held } as Awaited<ReturnType<typeof next>>)
@@ -7126,7 +7204,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       if (ran.deny !== undefined) {
         await markStep($, e.agentId, e.tool_use_id, 'denied')
         // The guard lists its own blocks, and so does the hold on a file that enforces a record.
-        if (!ran.deny.startsWith(GUARD_DENY) && !ran.deny.startsWith(HOLD_DENY)) await addNotice($, 'denied', who, `${label} was denied: ${ran.deny}`)
+        if (!ran.deny.startsWith(GUARD_DENY) && !ran.deny.startsWith(HOLD_DENY) && !ran.deny.startsWith(MODEL_STOP)) await addNotice($, 'denied', who, `${label} was denied: ${ran.deny}`)
       } else if (ran.isError === true) {
         await markStep($, e.agentId, e.tool_use_id, 'error')
         await addNotice($, 'error', who, `${label} failed`)
@@ -7228,17 +7306,22 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       if (now !== undefined) effortSeen.last = now
     }
     // The size is said: kept for this prompt's checks, and the models rule's
-    // main-chat check runs (S work on Opus or Fable is told once per session).
+    // main-chat check runs: a clear mismatch stops Main once per chat (at its
+    // next tool call), anything else that does not fit is told once per session.
     const sizeLearned = async (size: Size): Promise<void> => {
       promptStats.size = size
       const raw = (e as { model?: unknown }).model
       const model = typeof raw === 'string' && raw ? raw : (await read($, main)).model
-      const f = ruleOn('models') ? mainModelDue(size, model, mainModelNoted) : undefined
-      if (f) {
+      const fit = ruleOn('models') && !modelStay ? modelFit(size, model) : undefined
+      if (!fit) return
+      const rawEffort = (e as { effort?: unknown }).effort
+      if (fit.kind === 'stop' && !modelStopUsed && (await someoneToAsk($))) {
+        modelStopPending = { text: modelStopText(fit, typeof rawEffort === 'string' && rawEffort ? rawEffort : undefined), fit }
+      } else if (!mainModelNoted) {
         mainModelNoted = true
-        mainModelPending = mainModelNote(f)
+        mainModelPending = mainModelNote(fit)
         wasteState.pendingMain.push(mainModelPending)
-        await ruleHit($, 'models', 'Main', `task sized S on ${f}: a Sonnet chat would do it for less`)
+        await ruleHit($, 'models', 'Main', `task sized ${size} on ${fit.from}: it fits ${fit.to} at ${fit.effort} effort`)
       }
     }
     // A step's tool calls run before the step ends, so Main's size line is read
@@ -7363,6 +7446,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
         mainModelPending = undefined
       }
+      modelStopPending = undefined
       const prompt = clip(clean(e.text), 120)
       await update($, main, m => ({ ...m, current: undefined, isWorking: true, stepCount: 0, turnStartedAt: Date.now(), turnEndedAt: undefined, prompt, promptCostStart: m.costUsd ?? 0, promptBudget: undefined, budgetStage: 0, verify: undefined }))
     } else {
