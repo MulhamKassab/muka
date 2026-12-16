@@ -9,6 +9,8 @@ import {
   LONG_REPORT,
   LONG_REPORT_NOTE,
   mainModelNote,
+  modelFit,
+  MODEL_STOP,
   nextDepth,
   nextTrimMode,
   THIN_BRIEF_NOTE,
@@ -196,6 +198,8 @@ const ctxOf = (r: unknown): string[] => (r as { context?: string[] }).context ??
 const stdoutOf = (r: unknown): string => String((r as { result: { stdout: string } }).result.stdout)
 const spawn = ($: Engine, subagentType: string, over: Record<string, unknown> = {}) =>
   $.agent.spawn({ subagentType, description: 'd', prompt: BRIEF, model: 'sonnet', ...over } as never) as Promise<{ deny?: string; agentId?: string }>
+/** Main's next tool call, as it came back (a refusal carries `deny`). */
+const callOf = ($: Engine) => $.tool.call({ tool: 'Grep', pattern: 'a' } as never) as Promise<{ deny?: string; context?: string[] }>
 /** Main's next tool result's notes. */
 const notes = async ($: Engine): Promise<string[]> => ctxOf(await $.tool.call({ tool: 'Grep', pattern: 'a' } as never))
 /** A helper stopped: it no longer runs, and it is not "finished" either. */
@@ -466,32 +470,83 @@ test('a drop in the cache rate after an effort change is told as "effort changed
   expect((await muka($, 'cache')).text).toContain('Cause: unknown')
 })
 
-test('main model: a task sized S on an Opus main chat brings one note per session; Sonnet and M bring none', async ($, on) => {
+test('model check: S on Opus stops Main\'s first call once per chat, the retry runs, later tasks get one note, and no "denied" alert', async ($, on) => {
   const { said } = engine(on)
   await start($)
-  const step = async (model: string, size: string) => {
+  const step = async (model: string, size: string, effort = 'high') => {
     said.size = size
-    for await (const chunk of $.turn.step({ turnId: 's', index: 0, model, messageCount: 1 } as never)) void chunk
+    for await (const chunk of $.turn.step({ turnId: 's', index: 0, model, messageCount: 1, effort } as never)) void chunk
   }
+  // Fits: nothing.
   await $.turn.start({ turnId: 'a', text: 'rename a variable' } as never)
   await step('claude-sonnet-5-5', 'S')
-  expect(await notes($)).toEqual([])
+  expect(await callOf($)).not.toHaveProperty('deny')
   await $.turn.start({ turnId: 'b', text: 'a medium thing' } as never)
   await step('claude-opus-5-5', 'M')
-  expect(await notes($)).toEqual([])
+  expect((await callOf($)).deny).toBeUndefined()
+  // S on Opus: the first call is refused with the hand-over, the retry runs.
   await $.turn.start({ turnId: 'c', text: 'fix a typo' } as never)
   await step('claude-opus-5-5', 'S')
-  expect(await notes($)).toEqual([mainModelNote('opus')])
-  // Once per session.
+  const stopped = await callOf($)
+  expect(stopped.deny).toContain(`${MODEL_STOP}: you sized this task S and this chat runs on Opus at high effort.`)
+  expect((await callOf($)).deny).toBeUndefined()
+  // Once per chat: the next mismatch is a one-line note.
   await $.turn.start({ turnId: 'd', text: 'another typo' } as never)
   await step('claude-opus-5-5', 'S')
-  expect(await notes($)).toEqual([])
-  // The models rule off: no note.
+  expect(await notes($)).toEqual([mainModelNote(modelFit('S', 'claude-opus-5-5')!)])
+  // Alerts: the stop is listed, and no generic "was denied" line.
+  const ui = await $.ui.mount({ plugin: 'muka', component: 'Pane', requestId: 'muka', surface: 'terminal', props: { title: 'Muka', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as never)
+  await ui.press({ key: 'tab-notes' })
+  expect(await ui.find({ type: 'Text', text: /stopped: task sized S on opus, it fits sonnet at medium effort/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /was denied: Muka model check/ }).catch(() => undefined)).toBeUndefined()
+  await ui.unmount()
+  // The models rule off: no stop, no note.
   await start($)
   await muka($, 'rule models off')
   await $.turn.start({ turnId: 'e', text: 'one more typo' } as never)
   await step('claude-opus-5-5', 'S')
-  expect(await notes($)).toEqual([])
+  const off = await callOf($)
+  expect(off.deny).toBeUndefined()
+  expect(off.context ?? []).toEqual([])
+})
+
+test('model check: the other way, L on Sonnet stops for Opus; a helper is never stopped', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  await $.turn.start({ turnId: 'a', text: 'rebuild the whole app' } as never)
+  said.size = 'L'
+  for await (const chunk of $.turn.step({ turnId: 's', index: 0, model: 'claude-sonnet-5-5', messageCount: 1, effort: 'medium' } as never)) void chunk
+  // A helper's call goes through; Main's is the one stopped.
+  const helper = (await spawn($, 'builder')).agentId!
+  expect(((await $.tool.call({ tool: 'Grep', pattern: 'a', agentId: helper } as never)) as { deny?: string }).deny).toBeUndefined()
+  const stopped = await callOf($)
+  expect(stopped.deny).toContain('L work needs Opus at high effort')
+  expect(stopped.deny).toContain('reply "stay" to do it here on Sonnet instead')
+})
+
+test('model check: "stay" after a stop keeps the work here with no further stop or note; no one to ask means a note, not a stop', async ($, on) => {
+  const { said } = engine(on)
+  await start($)
+  const step = async (size: string) => {
+    said.size = size
+    for await (const chunk of $.turn.step({ turnId: 's', index: 0, model: 'claude-fable-5-2', messageCount: 1 } as never)) void chunk
+  }
+  await $.turn.start({ turnId: 'a', text: 'fix a typo' } as never)
+  await step('S')
+  expect((await callOf($)).deny).toContain(MODEL_STOP)
+  await $.prompt.submit({ text: 'stay' } as never)
+  await $.turn.start({ turnId: 'b', text: 'stay' } as never)
+  await step('S')
+  const kept = await callOf($)
+  expect(kept.deny).toBeUndefined()
+  expect(kept.context ?? []).toEqual([])
+  // A run with no one to answer (claude -p): the hand-over would go nowhere, so a note.
+  await $.session.start({ cwd: 'C:\\work', surface: 'terminal', isInteractive: false } as never)
+  await $.turn.start({ turnId: 'c', text: 'fix a typo' } as never)
+  await step('S')
+  const unasked = await callOf($)
+  expect(unasked.deny).toBeUndefined()
+  expect(unasked.context).toEqual([mainModelNote(modelFit('S', 'claude-fable-5-2')!)])
 })
 
 // ---------------------------------------------------------------------------
@@ -547,17 +602,18 @@ test('a size letter at the end of the text so far is not read yet ("Size: Small"
   expect((await muka($, 'caps')).text).toContain('for a task sized L')
 })
 
-test('main model, streamed: S on Opus is told on that step\'s own tool result; an untold note does not cross into the next prompt', async ($, on) => {
+test('model check, streamed: S on Opus stops that step\'s own tool call; an unused stop does not cross into the next prompt', async ($, on) => {
   const { said } = engine(on)
   await start($)
   await $.turn.start({ turnId: 'a', text: 'fix a typo' } as never)
   said.chunks = [TEXT('Size: S (one typo).\n'), TOOL]
-  const during: string[] = []
+  const during: (string | undefined)[] = []
   await streamed($, 'claude-opus-5-5', async () => {
-    during.push(...(await notes($)))
+    during.push((await callOf($)).deny)
   })
-  expect(during).toEqual([mainModelNote('opus')])
-  // A new session: an S answer with no tool call leaves the note untold; the next prompt (sized M) must not get it.
+  expect(during).toHaveLength(1)
+  expect(during[0]).toContain(MODEL_STOP)
+  // A new session: an S answer with no tool call leaves the stop unused; the next prompt (sized M) must not get it.
   await start($)
   said.chunks = []
   said.size = 'S'
@@ -566,12 +622,12 @@ test('main model, streamed: S on Opus is told on that step\'s own tool result; a
   await $.turn.start({ turnId: 'c', text: 'a medium thing' } as never)
   said.size = 'M'
   for await (const chunk of $.turn.step({ turnId: 'c', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void chunk
-  expect(await notes($)).toEqual([])
-  // Never told, so a later S task still brings it, once.
+  expect((await callOf($)).deny).toBeUndefined()
+  // Never used, so a later S task still stops, once.
   await $.turn.start({ turnId: 'd', text: 'another typo' } as never)
   said.size = 'S'
   for await (const chunk of $.turn.step({ turnId: 'd', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void chunk
-  expect(await notes($)).toEqual([mainModelNote('opus')])
+  expect((await callOf($)).deny).toContain(MODEL_STOP)
 })
 
 test('a response cut short (its stream closed after the first chunk) breaks nothing: the size heard so far counts and the next step runs', async ($, on) => {

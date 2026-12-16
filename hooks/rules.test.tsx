@@ -5,8 +5,11 @@ import {
   contextNudgeAt,
   coreText,
   largeText,
-  mainModelDue,
   mainModelNote,
+  modelFit,
+  modelStopText,
+  MODEL_STOP,
+  saysStay,
   LARGE_SUMMARY,
   MUKA_CORE,
   MUKA_LARGE,
@@ -376,15 +379,57 @@ test('the Muka-notes line is in the core, the Sonnet-chat hint is left to its no
   expect(MUKA_CORE.length).toBeLessThanOrEqual(CORE_CAP)
 })
 
-test('the main-model check: only a task sized S on Opus or Fable, and only once', () => {
-  expect(mainModelDue('S', 'claude-opus-5-5', false)).toBe('opus')
-  expect(mainModelDue('S', 'claude-fable-5-2', false)).toBe('fable')
-  expect(mainModelDue('S', 'claude-sonnet-5-5', false)).toBeUndefined()
-  expect(mainModelDue('M', 'claude-opus-5-5', false)).toBeUndefined()
-  expect(mainModelDue('S', undefined, false)).toBeUndefined()
-  expect(mainModelDue('S', 'claude-opus-5-5', true)).toBeUndefined()
-  expect(mainModelNote('opus')).toMatch(/runs on Opus.*about half as much in a new Sonnet chat/)
-  // It must not send the user to a mid-chat model switch, which re-writes the whole cache.
-  expect(mainModelNote('opus')).toContain('not /model sonnet here: a model switch re-writes this chat\'s whole cache')
-  expect(mainModelNote('fable')).toMatch(/runs on Fable.*about a quarter/)
+test('the model fit: a clear mismatch stops, one step over is a note, the rest fits', () => {
+  const stop = (to: string, effort: string) => expect.objectContaining({ kind: 'stop', to, effort })
+  // Too strong for the size.
+  expect(modelFit('S', 'claude-opus-5-5')).toEqual(stop('sonnet', 'medium'))
+  expect(modelFit('S', 'claude-fable-5-2')).toEqual(stop('sonnet', 'medium'))
+  // Too weak for the size.
+  expect(modelFit('M', 'claude-haiku-5-5')).toEqual(stop('sonnet', 'medium'))
+  expect(modelFit('L', 'claude-sonnet-5-5')).toEqual(stop('opus', 'high'))
+  expect(modelFit('L', 'claude-haiku-5-5')).toEqual(stop('opus', 'high'))
+  // One step over: a note, never a stop.
+  expect(modelFit('M', 'claude-fable-5-2')).toEqual({ kind: 'note', size: 'M', from: 'fable', to: 'opus', effort: 'high' })
+  // Fits.
+  for (const [size, model] of [['S', 'claude-sonnet-5-5'], ['S', 'claude-haiku-5-5'], ['M', 'claude-sonnet-5-5'], ['M', 'claude-opus-5-5'], ['L', 'claude-opus-5-5'], ['L', 'claude-fable-5-2']]) {
+    expect(modelFit(size, model)).toBeUndefined()
+  }
+  expect(modelFit('S', undefined)).toBeUndefined()
+  expect(modelFit(undefined, 'claude-opus-5-5')).toBeUndefined()
+  // The note never sends the user to a mid-chat model switch, which re-reads the whole chat.
+  const note = mainModelNote(modelFit('M', 'claude-fable-5-2')!)
+  expect(note).toMatch(/sized this task M and this chat runs on Fable\. Do it here/)
+  expect(note).toContain('fits Opus at high effort in a new chat (not /model here')
+})
+
+test('the model stop: what Main is told to write, and the careful waiver only when it would go cheaper', () => {
+  const down = modelStopText(modelFit('S', 'claude-fable-5-2')!, 'high')
+  expect(down.startsWith(MODEL_STOP)).toBe(true)
+  expect(down).toContain('you sized this task S and this chat runs on Fable at high effort. Sonnet at medium effort does S work well for about a quarter of the cost. Do not start the work.')
+  expect(down).toContain('A risky task is never handed to a cheaper model')
+  expect(down).toMatch(/production data.*payments.*deletes data.*security/)
+  expect(down).toContain('start a new chat on Sonnet, set the effort to medium')
+  expect(down).toContain('Not /model in this chat')
+  expect(down).toContain('in one fenced block, written for a chat that knows nothing of this one')
+  expect(down).toContain('"Size: S"')
+  expect(down).toContain('reply "stay" to do it here on Fable instead')
+  expect(modelStopText(modelFit('S', 'claude-opus-5-5')!)).toContain('runs on Opus. Sonnet at medium effort does S work well for about half of the cost.')
+  // Upward: no waiver (a risky task is the last one to keep on a weaker model).
+  const up = modelStopText(modelFit('L', 'claude-sonnet-5-5')!, 'medium')
+  expect(up).toContain('L work needs Opus at high effort')
+  expect(up).not.toContain('risky')
+  expect(up).toContain('Do not start the work. End your turn with:')
+  expect(up).toContain('reply "stay" to do it here on Sonnet instead')
+})
+
+test('"stay": a short reply after a stop, or keeping this model in words at any time', () => {
+  expect(saysStay('stay', true)).toBe(true)
+  expect(saysStay('ok, stay and do it', true)).toBe(true)
+  expect(saysStay('Do it here please', true)).toBe(true)
+  // Before any stop, an ordinary "stay" means something else.
+  expect(saysStay('make the header stay on top', false)).toBe(false)
+  // A long prompt after a stop is a new task, not a reply.
+  expect(saysStay('stay '.padEnd(200, 'x'), true)).toBe(false)
+  expect(saysStay('keep this model for the rest of the chat', false)).toBe(true)
+  expect(saysStay('please stay on the current model', false)).toBe(true)
 })
