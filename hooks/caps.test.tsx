@@ -540,6 +540,12 @@ test('model check: "stay" after a stop keeps the work here with no further stop 
   const kept = await callOf($)
   expect(kept.deny).toBeUndefined()
   expect(kept.context ?? []).toEqual([])
+  // Only the reply right after the stop counts: in a new chat, a later short "stay" with no stop before it changes nothing.
+  await start($)
+  await $.prompt.submit({ text: 'stay' } as never)
+  await $.turn.start({ turnId: 'b2', text: 'fix a typo' } as never)
+  await step('S')
+  expect((await callOf($)).deny).toContain(MODEL_STOP)
   // A run with no one to answer (claude -p): the hand-over would go nowhere, so a note.
   await $.session.start({ cwd: 'C:\\work', surface: 'terminal', isInteractive: false } as never)
   await $.turn.start({ turnId: 'c', text: 'fix a typo' } as never)

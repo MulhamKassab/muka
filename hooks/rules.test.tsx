@@ -431,5 +431,7 @@ test('"stay": a short reply after a stop, or keeping this model in words at any 
   // A long prompt after a stop is a new task, not a reply.
   expect(saysStay('stay '.padEnd(200, 'x'), true)).toBe(false)
   expect(saysStay('keep this model for the rest of the chat', false)).toBe(true)
-  expect(saysStay('please stay on the current model', false)).toBe(true)
+  expect(saysStay('please stay on this model', false)).toBe(true)
+  // Only "this model": a task about something else is not a "stay".
+  expect(saysStay('keep the current model schema', false)).toBe(false)
 })

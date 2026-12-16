@@ -4749,6 +4749,8 @@ let mainModelPending: string | undefined
 /** The model check's stop (docs/decisions/0004): whether this chat had its one stop, whether the user said "stay", and the refusal waiting for Main's next tool call this prompt. */
 let modelStopUsed = false
 let modelStay = false
+/** Whether the last prompt was stopped: only the reply right after a stop can say "stay" in a word. */
+let modelStopFresh = false
 let modelStopPending: { text: string; fit: ModelFit } | undefined
 /** How much of a streaming answer is searched for its size line; the whole answer is read when the step ends. */
 const SIZE_SNIFF_CHARS = 4000
@@ -4816,13 +4818,13 @@ export const modelStopText = (fit: ModelFit, effort?: string): string => {
 }
 
 /**
- * Whether a prompt keeps the work on this chat's model. After a stop, a short
- * reply with "stay" or "do it here" does; at any time, "stay on this model" or
- * "keep this model" does.
+ * Whether a prompt keeps the work on this chat's model. The reply right after a
+ * stop does when it is short and says "stay" or "do it here"; at any time,
+ * "stay on this model" or "keep this model" does.
  */
 export const saysStay = (text: string, afterStop: boolean): boolean => {
   const t = text.trim()
-  if (/\b(stay on|keep) (this|the current) model\b/i.test(t)) return true
+  if (/\b(stay on|keep) this model\b/i.test(t)) return true
   return afterStop && t.length <= 120 && /\b(stay|do it here|keep (it|going) here|here anyway|continue here)\b/i.test(t)
 }
 
@@ -6616,6 +6618,7 @@ export const register: Register = on => {
     mainModelPending = undefined
     modelStopUsed = false
     modelStay = false
+    modelStopFresh = false
     modelStopPending = undefined
     longSeen.clear()
     // The prompt cache: a session.start that finds a turn already behind it is a reload (or a toggle) that may have changed the prompt prefix.
@@ -6707,7 +6710,10 @@ export const register: Register = on => {
       if (e.command === undefined && e.isMeta !== true) {
         const extra = pendingPrompt.splice(0)
         // The models rule: the user keeps the work on this chat's model.
-        if (!modelStay && !isInjected(e.text) && saysStay(e.text, modelStopUsed)) modelStay = true
+        if (!isInjected(e.text)) {
+          if (!modelStay && saysStay(e.text, modelStopFresh)) modelStay = true
+          modelStopFresh = false
+        }
         // A budget the user set: told once per conversation, and again when it changes.
         if (defaultBudget === undefined) budgetTold = undefined
         else if (defaultBudget !== budgetTold && !isInjected(e.text)) {
@@ -7063,10 +7069,11 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       // Best effort: a record that cannot be read holds nothing.
     }
     // The models rule: Main's first tool call after a size that clearly does not fit this chat's model is refused, once per chat.
-    if (held === undefined && e.agentId === undefined && modelStopPending !== undefined) {
+    if (held === undefined && e.agentId === undefined && modelStopPending !== undefined && ruleOn('models')) {
       const stop = modelStopPending
       modelStopPending = undefined
       modelStopUsed = true
+      modelStopFresh = true
       held = stop.text
       await ruleHit($, 'models', 'Main', `stopped: task sized ${stop.fit.size} on ${stop.fit.from}, it fits ${stop.fit.to} at ${stop.fit.effort} effort`).catch(() => undefined)
     }
