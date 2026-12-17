@@ -20,7 +20,7 @@ const engine = (on: On, opts: { clip?: boolean; approved?: string[]; denied?: st
   mock.store(on, opts.store ?? {})
   mock.env(on, { USERPROFILE: 'C:\\Users\\tester' })
   const clock = mock.clock(on)
-  const seen = { opened: [] as string[], closed: [] as string[], played: [] as string[], toasts: [] as string[] }
+  const seen = { opened: [] as string[], closed: [] as string[], played: [] as string[], toasts: [] as string[], asked: [] as string[] }
   on('session.surfaces', () => ({ value: [] }) as never)
   on('command.register', () => ({ value: { command: 'muka' } }))
   on('ui.open', (_, e) => {
@@ -38,7 +38,9 @@ const engine = (on: On, opts: { clip?: boolean; approved?: string[]; denied?: st
     return { value: undefined } as never
   })
   on('audio.play', (_, e) => {
-    seen.played.push((e as unknown as { clip: { asset: string } }).clip.asset)
+    const asset = (e as unknown as { clip: { asset: string } }).clip.asset
+    // A question also pings; only the clips' own sound is recorded.
+    if (asset.startsWith('media/')) seen.played.push(asset)
     // A piece plays for 10 seconds; Mute or Close aborts the call (the signal stays with the plugin).
     return clock.sleep(10_000).then(() => ({ value: undefined })) as never
   })
@@ -68,11 +70,22 @@ const engine = (on: On, opts: { clip?: boolean; approved?: string[]; denied?: st
   })
   on('fs.write', () => ({ value: undefined }) as never)
   // The tool itself: a command with "no" in it is one the person refused at the prompt.
-  on('tool.call', (_, e) =>
-    (String((e as unknown as { command?: string }).command ?? '').includes('no')
-      ? { isError: true, result: 'refused', text: "The user doesn't want to proceed with this tool use." }
-      : { result: {}, text: 'ok' }) as never,
-  )
+  // A question's own words say how it ends: refused, aborted, left unanswered or broken.
+  on('tool.call', (_, e) => {
+    const c = e as unknown as { tool: string; command?: string; questions?: { question: string; header?: string }[] }
+    const refused = { isError: true, result: 'refused', text: "The user doesn't want to proceed with this tool use." }
+    if (c.tool === 'AskUserQuestion') {
+      const q = c.questions?.[0]
+      seen.asked.push(q?.header ?? '')
+      const text = q?.question ?? ''
+      if (text.includes('refused')) return refused as never
+      if (text.includes('aborted')) return { isError: true, result: 'aborted', text: 'Tool permission request aborted' } as never
+      if (text.includes('broken')) return { isError: true, result: 'broken', text: 'InputValidationError: questions' } as never
+      const answers = text.includes('silent') ? {} : { [text]: 'Yes' }
+      return { result: { questions: c.questions, answers }, text: 'ok' } as never
+    }
+    return (String(c.command ?? '').includes('no') ? refused : { result: {}, text: 'ok' }) as never
+  })
   return { seen, clock }
 }
 
@@ -160,9 +173,6 @@ test('no prompt, no clip; a refused prompt plays nothing; an agent\'s prompt cou
   await $.tool.call({ tool: 'Bash', command: 'say no' } as never)
   await $.classic.PermissionRequest({ tool_name: 'Edit', agent_id: 'a1', tool_input: {} } as never)
   await $.tool.call({ tool: 'Edit', file_path: 'C:\\work\\a.ts', old_string: 'a', new_string: 'b' } as never)
-  // Answering a question approves nothing.
-  await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: {} } as never)
-  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
   await clock.advance(0)
   expect(seen.opened).toEqual([])
   await $.tool.call({ tool: 'Edit', file_path: 'C:\\work\\a.ts', old_string: 'a', new_string: 'b', agentId: 'a1' } as never)
@@ -272,4 +282,54 @@ test('a clip right in media/approved/, from before pools, still plays', async ($
   await $.command.run({ command: 'muka', args: 'approved play' } as never)
   await clock.advance(0)
   expect(seen.played).toEqual(['media/approved/sound-000.wav'])
+})
+
+const ask = ($: Engine, question: string, over: Record<string, unknown> = {}) =>
+  $.tool.call({ tool: 'AskUserQuestion', questions: [{ question, header: 'Pick', options: [{ label: 'Yes' }, { label: 'No' }] }], ...over } as never)
+
+test('answering a question plays one approved clip', async ($, on) => {
+  const { seen, clock } = engine(on, { denied: ['nope'] })
+  await start($)
+  // The question's own dialog is an ask too: it must not make a second clip.
+  await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: {} } as never)
+  await ask($, 'Which one?')
+  await clock.advance(0)
+  expect(seen.opened).toEqual([APPROVED_PANE])
+  expect(seen.played).toEqual(['media/approved/alpha/sound-000.wav'])
+})
+
+test('a question refused, aborted or left unanswered plays a denied clip; one that failed to show plays nothing', async ($, on) => {
+  const { seen, clock } = engine(on, { denied: ['nope'] })
+  await start($)
+  await ask($, 'broken')
+  await clock.advance(0)
+  expect(seen.played).toEqual([])
+  for (const how of ['refused', 'aborted', 'silent']) {
+    const before = seen.played.length
+    await ask($, how)
+    await clock.advance(0)
+    expect(seen.played.slice(before)).toEqual(['media/denied/nope/sound-000.wav'])
+  }
+})
+
+test('a question plays nothing with the clips off, or when a helper asked it', async ($, on) => {
+  const { seen, clock } = engine(on, { denied: ['nope'] })
+  await start($)
+  await ask($, 'Which one?', { agentId: 'a1' })
+  await $.command.run({ command: 'muka', args: 'approved off' } as never)
+  await ask($, 'Which one?')
+  await ask($, 'refused')
+  await clock.advance(0)
+  expect(seen.opened).toEqual([])
+  expect(seen.played).toEqual([])
+})
+
+test('the delete guard\'s own question plays nothing', async ($, on) => {
+  const { seen, clock } = engine(on, { denied: ['nope'], store: { guard: true } })
+  await start($)
+  // The mock answers "Yes", which is not the guard's allow: the delete is blocked.
+  await $.tool.call({ tool: 'Bash', command: 'rm old.log' } as never)
+  await clock.advance(0)
+  expect(seen.asked).toEqual(['Blast radius'])
+  expect(seen.played).toEqual([])
 })
