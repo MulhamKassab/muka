@@ -6576,7 +6576,7 @@ export const APPROVED_DIR = 'media/approved'
 /** How long the last frame stays before the panel closes itself. */
 const HOLD_LAST_MS = 1500
 
-export type ClipMeta = { fps: number; width: number; height: number; frames: number; sounds?: string[]; soundPieceSeconds?: number }
+export type ClipMeta = { fps: number; width: number; height: number; frames: number; framesFiles: string[]; sounds?: string[]; soundPieceSeconds?: number }
 type ApprovedClip = { meta: ClipMeta; frames: string[] }
 
 /** What the panel draws: the frame shown (-1 when nothing plays), and whether the sound is off. */
@@ -6600,7 +6600,9 @@ export const isClipMeta = (m: unknown): m is ClipMeta => {
   const whole = (v: unknown, max: number) => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= max
   const sounds = o?.sounds
   const soundsOk = sounds === undefined || (Array.isArray(sounds) && sounds.length <= 1000 && sounds.every(n => typeof n === 'string' && /^sound-\d{3}\.wav$/.test(n)))
-  return !!o && whole(o.fps, 60) && whole(o.width, 400) && whole(o.height, 400) && whole(o.frames, 100_000) && soundsOk && (o.soundPieceSeconds === undefined || whole(o.soundPieceSeconds, 600))
+  const files = o?.framesFiles
+  const filesOk = Array.isArray(files) && files.length > 0 && files.length <= 1000 && files.every(n => typeof n === 'string' && /^frames-\d{3}\.txt$/.test(n))
+  return !!o && filesOk && whole(o.fps, 60) && whole(o.width, 400) && whole(o.height, 400) && whole(o.frames, 100_000) && soundsOk && (o.soundPieceSeconds === undefined || whole(o.soundPieceSeconds, 600))
 }
 
 /** The SVG document for one frame body, scaled up with crisp pixels. */
@@ -6625,7 +6627,10 @@ const loadClip = async ($: EngineInterface): Promise<ApprovedClip | null> => {
     const meta = JSON.parse(String(await $.fs.read(`${dir}/meta.json`))) as unknown
     // A missing or broken clip is not kept, so a clip converted mid-chat is found at the next play.
     if (!isClipMeta(meta)) return null
-    const frames = String(await $.fs.read(`${dir}/frames.txt`)).replace(/\r/g, '').split('\n').slice(0, meta.frames)
+    // Each frames file is under 4 MiB, the most one read may return.
+    const frames: string[] = []
+    for (const name of meta.framesFiles) frames.push(...String(await $.fs.read(`${dir}/${name}`)).replace(/\r/g, '').split('\n'))
+    frames.splice(meta.frames)
     if (frames.length === 0 || frames[0] === '') return null
     approvedClip = { meta: { ...meta, frames: frames.length }, frames }
   } catch {

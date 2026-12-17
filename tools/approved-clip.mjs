@@ -6,7 +6,8 @@
 //   node tools/approved-clip.mjs <video> [--out <folder>] [--width 96] [--height 54] [--fps 10]
 //
 // The output goes to media/approved/ beside this tools folder unless --out
-// names another: meta.json, frames.txt (one SVG body a line) and the sound as
+// names another: meta.json, frames-000.txt, frames-001.txt... (one SVG body a
+// line, each file under 3 MiB: a mod reads at most 4 MiB at once) and the sound as
 // sound-000.wav, sound-001.wav... (10 seconds each: the desktop app plays a
 // WAV of at most 1 MiB).
 // media/ is not tracked by git: a clip is yours to keep, not the repository's.
@@ -53,6 +54,27 @@ export const frameSvg = (body, width, height, scale = 4) =>
 /** Seconds of sound in each WAV piece, and the most bytes a piece may have. */
 export const SOUND_PIECE_S = 10
 export const SOUND_MAX = 1024 * 1024
+
+/** The most characters in one frames file: a mod reads at most 4 MiB at once. */
+export const FRAMES_FILE_MAX = 3 * 1024 * 1024
+
+/** Splits frame bodies into runs whose joined text (one a line) stays at or under max characters. */
+export const chunkFrames = (bodies, max) => {
+  const parts = []
+  let part = []
+  let size = 0
+  for (const body of bodies) {
+    if (part.length > 0 && size + body.length + 1 > max) {
+      parts.push(part)
+      part = []
+      size = 0
+    }
+    part.push(body)
+    size += body.length + 1
+  }
+  if (part.length > 0) parts.push(part)
+  return parts
+}
 
 /** The engine refuses an Svg source longer than this. */
 export const SVG_MAX = 131072
@@ -106,7 +128,7 @@ const main = () => {
     process.exit(1)
   }
   mkdirSync(out, { recursive: true })
-  for (const old of readdirSync(out)) if (/^sound(-\d+)?\.(mp3|wav)$/.test(old)) rmSync(join(out, old))
+  for (const old of readdirSync(out)) if (/^(sound(-\d+)?\.(mp3|wav)|frames(-\d+)?\.txt)$/.test(old)) rmSync(join(out, old))
   spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', input, '-vn', '-ac', '1', '-ar', '22050', '-c:a', 'pcm_s16le', '-f', 'segment', '-segment_time', String(SOUND_PIECE_S), join(out, 'sound-%03d.wav')])
   const sounds = readdirSync(out).filter(n => /^sound-\d{3}\.wav$/.test(n)).sort()
   const tooBig = sounds.find(n => statSync(join(out, n)).size > SOUND_MAX)
@@ -114,9 +136,14 @@ const main = () => {
     console.error(`${tooBig} is over 1 MiB, which the desktop app will not play.`)
     process.exit(1)
   }
-  writeFileSync(join(out, 'frames.txt'), bodies.join('\n'))
+  const framesFiles = []
+  for (const part of chunkFrames(bodies, FRAMES_FILE_MAX)) {
+    const name = `frames-${String(framesFiles.length).padStart(3, '0')}.txt`
+    writeFileSync(join(out, name), part.join('\n'))
+    framesFiles.push(name)
+  }
   const hasSound = sounds.length > 0
-  const meta = { fps, width, height, frames: count, sounds, soundPieceSeconds: SOUND_PIECE_S }
+  const meta = { fps, width, height, frames: count, framesFiles, sounds, soundPieceSeconds: SOUND_PIECE_S }
   writeFileSync(join(out, 'meta.json'), JSON.stringify(meta, null, 2))
   console.log(`${count} frames at ${fps} a second (${(count / fps).toFixed(1)} s), ${width}x${height}, largest frame ${longest} characters, sound ${hasSound ? `${sounds.length} piece(s)` : 'none'}: ${out}`)
 }

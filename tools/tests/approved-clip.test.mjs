@@ -2,7 +2,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { frameBody, frameSvg, shortHex, SVG_MAX } from '../approved-clip.mjs'
+import { chunkFrames, frameBody, frameSvg, shortHex, SVG_MAX } from '../approved-clip.mjs'
+
+test('chunkFrames keeps each file at or under the limit and every frame in order', () => {
+  const bodies = ['aaaa', 'bbbb', 'cccc', 'dddddddddd']
+  const parts = chunkFrames(bodies, 10)
+  assert.deepEqual(parts, [['aaaa', 'bbbb'], ['cccc'], ['dddddddddd']])
+  assert.deepEqual(parts.flat(), bodies)
+})
 
 test('shortHex rounds each channel to 4 bits', () => {
   assert.equal(shortHex(255, 0, 0), '#f00')

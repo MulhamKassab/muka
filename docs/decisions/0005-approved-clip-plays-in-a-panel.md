@@ -15,7 +15,7 @@ The owner asked (17 December 2026) for Muka to show a video, with sound and a mu
 
 1. Open the video on YouTube in the browser on approval. Real video, but it leaves the app, and the owner chose a player inside Muka.
 2. Sound only, with a Mute button. No picture.
-3. **Chosen:** a converter (`tools/approved-clip.mjs`, ffmpeg) turns a video into small pixel frames (96x54, 10 a second), each drawn as one SVG with one path per colour, and the sound into 10-second WAV pieces under 1 MiB each. Muka plays them in a panel with Mute and Close.
+3. **Chosen:** a converter (`tools/approved-clip.mjs`, ffmpeg) turns a video into small pixel frames (96x54, 10 a second), each drawn as one SVG with one path per colour,, written in files under 3 MiB (a mod reads at most 4 MiB at once), and the sound into 10-second WAV pieces under 1 MiB each. Muka plays them in a panel with Mute and Close.
 
 ## Decision
 

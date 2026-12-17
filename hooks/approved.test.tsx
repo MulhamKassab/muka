@@ -7,7 +7,7 @@ type Engine = Parameters<Body>[0]
 type On = Parameters<Body>[1]
 
 /** A 12-second clip: 120 frames at 10 a second, the sound in two pieces. */
-const META = { fps: 10, width: 2, height: 1, frames: 120, sounds: ['sound-000.wav', 'sound-001.wav'], soundPieceSeconds: 10 }
+const META = { fps: 10, width: 2, height: 1, frames: 120, framesFiles: ['frames-000.txt', 'frames-001.txt'], sounds: ['sound-000.wav', 'sound-001.wav'], soundPieceSeconds: 10 }
 const FRAMES = Array.from({ length: 120 }, (_, i) => `<path fill="#${(i % 16).toString(16)}00" d="M0 0h2v1h-2z"/>`)
 
 /** An engine with a clip on disk (or none), a mock clock, and a record of what was opened, closed and played. */
@@ -44,7 +44,9 @@ const engine = (on: On, opts: { clip?: boolean; store?: Record<string, unknown> 
   on('fs.read', (_, e) => {
     const p = (e as unknown as { path: string }).path.replace(/\\/g, '/')
     if (opts.clip !== false && p.endsWith('/media/approved/meta.json')) return { value: JSON.stringify(META) } as never
-    if (opts.clip !== false && p.endsWith('/media/approved/frames.txt')) return { value: FRAMES.join('\n') } as never
+    // The frames come in two files, as the converter splits a long clip.
+    if (opts.clip !== false && p.endsWith('/media/approved/frames-000.txt')) return { value: FRAMES.slice(0, 60).join('\n') } as never
+    if (opts.clip !== false && p.endsWith('/media/approved/frames-001.txt')) return { value: FRAMES.slice(60).join('\n') } as never
     throw new Error('ENOENT')
   })
   on('fs.write', () => ({ value: undefined }) as never)
@@ -66,6 +68,8 @@ const pane = { plugin: 'muka', component: 'Pane', requestId: APPROVED_PANE, prop
 test('isClipMeta takes a converter meta.json and refuses odd ones', () => {
   expect(isClipMeta(META)).toBe(true)
   expect(isClipMeta({ ...META, sounds: undefined })).toBe(true)
+  expect(isClipMeta({ ...META, framesFiles: [] })).toBe(false)
+  expect(isClipMeta({ ...META, framesFiles: ['../frames.txt'] })).toBe(false)
   expect(isClipMeta({ ...META, fps: 0 })).toBe(false)
   expect(isClipMeta({ ...META, width: 1000 })).toBe(false)
   expect(isClipMeta({ ...META, sounds: ['../../secret.wav'] })).toBe(false)
