@@ -6568,7 +6568,8 @@ const checkBudget = async ($: EngineInterface): Promise<void> => {
 // the guard asked about), Muka opens a small panel and plays a clip you
 // converted with tools/approved-clip.mjs: pixel frames drawn as SVG, the sound
 // with a Mute button. Clips live in folders under media/approved/ (one picked
-// at random on each approval) and media/denied/ (one picked when you refuse);
+// at random on each approval or answered question) and media/denied/ (one
+// picked when you refuse a prompt or dismiss a question);
 // git does not track media/. /muka approved on|off|play|denied switches them,
 // or plays one now.
 
@@ -6622,6 +6623,18 @@ export const wasRefused = (ran: unknown): boolean => {
   const r = ran as { deny?: unknown; isError?: unknown; text?: unknown } | undefined
   if (!r || r.deny !== undefined) return true
   return r.isError === true && /doesn.t want to proceed with this tool use|tool use was rejected|permission to use \S+ (?:has been|was) denied/i.test(String(r.text ?? ''))
+}
+
+/**
+ * The pool a question's result plays from: approved when you answered it, denied
+ * when you dismissed it or left it unanswered, none when the call itself failed.
+ */
+export const questionPool = (ran: unknown): ClipPool | undefined => {
+  const r = ran as { isError?: unknown; text?: unknown; result?: { answers?: object; response?: unknown } } | undefined
+  if (wasRefused(ran)) return 'denied'
+  if (r?.isError === true) return /permission request aborted/i.test(String(r.text ?? '')) ? 'denied' : undefined
+  const answers = r?.result?.answers
+  return answers && Object.keys(answers).length === 0 && !r?.result?.response ? 'denied' : 'approved'
 }
 
 /** The key a permission prompt and its tool call share: who called, and which tool. */
@@ -6791,7 +6804,7 @@ export const approvedCommand = async ($: EngineInterface, arg: string | undefine
   approvedSwitch = arg === 'on' ? true : arg === 'off' ? false : !approvedSwitch
   await $.store.set('approvedVideo', approvedSwitch).catch(() => undefined)
   if (!approvedSwitch) await stopApproved($).catch(() => undefined)
-  return { text: approvedSwitch ? 'Muka plays a random clip each time you approve a prompt (and a denied one when you refuse).' : 'Approved clips off.' }
+  return { text: approvedSwitch ? 'Muka plays a random clip each time you approve a prompt or answer a question (and a denied one when you refuse or dismiss it).' : 'Approved clips off.' }
 }
 
 /** A new chat: the switch from the store, and nothing remembered from before. Called from Muka's session.start hook. */
@@ -6832,7 +6845,7 @@ const registerApproved = (on: Parameters<Register>[0]): void => {
     try {
       const decided = (answered as { decision?: unknown } | undefined)?.decision !== undefined
       const input = e as unknown as { tool_name?: string; agent_id?: string }
-      // A question's dialog is an ask too, but answering it approves nothing.
+      // A question's dialog is an ask too; its answer plays from the question's own hook.
       if (!decided && input.tool_name && input.tool_name !== 'AskUserQuestion') {
         const key = askKey(input.agent_id, input.tool_name)
         approvedAsked.set(key, (approvedAsked.get(key) ?? 0) + 1)
@@ -7582,7 +7595,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
   }).catch(($, e, next) => next(e))
 
   // A question is waiting for you (the model's, or the delete guard's): ping,
-  // and take the notification back once it is answered or closed.
+  // and take the notification back once it is answered or closed. Your answer
+  // to the model's question (or your closing it) plays an Approved clip.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const id = e.tool_use_id
     try {
@@ -7592,11 +7606,21 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     } catch {
       // Best effort.
     }
+    // The guard's own question plays nothing here: an allowed delete has its own clip.
+    const isGuardQuestion = guardAsking > 0 && (e as unknown as { questions?: { header?: string }[] }).questions?.[0]?.header === GUARD_HEADER
+    let ran: Awaited<ReturnType<typeof next>>
     try {
-      return await next(e)
+      ran = await next(e)
     } finally {
       await unpingQuestion($, id).catch(() => undefined)
     }
+    try {
+      const pool = e.agentId === undefined && !isGuardQuestion ? questionPool(ran) : undefined
+      if (pool) void playApproved($, false, pool).catch(() => undefined)
+    } catch {
+      // Best effort.
+    }
+    return ran
   }).catch(($, e, next) => next(e))
 
   // A slip in the guard itself lets the call run.

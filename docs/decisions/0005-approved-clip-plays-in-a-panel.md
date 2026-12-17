@@ -20,6 +20,7 @@ The owner asked (17 December 2026) for Muka to show a video, with sound and a mu
 ## Decision
 
 - **When it plays:** a `classic.PermissionRequest` that no hook answered marks the prompt as shown, keyed by agent and tool. When that agent's call of that tool comes back through Muka's `tool.call` hook and was not refused, the clip plays. A delete the guard asked about and you allowed plays it too. Every approval plays it; a new one starts it over.
+- **Questions trigger it too** (added 18 December): when Claude's own `AskUserQuestion` comes back, an answer plays an approved clip and a dismissed or unanswered one a denied clip. Only the main agent's questions count, and the guard's question does not.
 - **A pool, picked at random** (added the same day, on the owner's ask for "different videos and memes ... random for every choice"): each clip is a folder under `media/approved/` or `media/denied/`. Every approval lists the approved folders again and plays one at random, never the one played last when there is a choice; a refused prompt plays one from the denied pool, and nothing when that pool is empty. A clip right in `media/approved/`, from before pools, still counts. Only the clip playing is held in memory: a long one is tens of MB of frames.
 - **Mute** stops the sound at once and is remembered (`approvedMuted` in the store). Unmute plays the same clip again from the top, so sound and picture stay together.
 - **The clip is local:** `media/` is in `.gitignore`. The repository ships the player and the converter, never a video.
