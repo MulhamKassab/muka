@@ -3,7 +3,12 @@
 // frames drawn as SVG, and the sound as an MP3. Needs ffmpeg on the PATH (or
 // FFMPEG set to its path). Nothing is downloaded: give it a file you have.
 //
-//   node tools/approved-clip.mjs <video> [--out <folder>] [--width 96] [--height 54] [--fps 10]
+//   node tools/approved-clip.mjs <video> [--out <folder>] [--width 96] [--height 54] [--fps 10] [--start 0] [--length 8]
+//
+// --start and --length (seconds) keep one piece of the video: the meme's moment.
+// Several clips make a pool: put each in its own folder under media/approved/
+// (played at random when you approve) or media/denied/ (when you refuse), e.g.
+// --out media/approved/knuckles.
 //
 // The output goes to media/approved/ beside this tools folder unless --out
 // names another: meta.json, frames-000.txt, frames-001.txt... (one SVG body a
@@ -93,9 +98,16 @@ const main = () => {
   const width = Number(flag('width', '96'))
   const height = Number(flag('height', '54'))
   const fps = Number(flag('fps', '10'))
+  const start = Number(flag('start', '0'))
+  const length = flag('length', undefined)
+  const cut = [...(start > 0 ? ['-ss', String(start)] : []), ...(length !== undefined ? ['-t', String(Number(length))] : [])]
   const input = args[0]
   if (!input || !existsSync(input)) {
     console.error('Give the video file: node tools/approved-clip.mjs <video> [--out <folder>]')
+    process.exit(2)
+  }
+  if (!(start >= 0) || (length !== undefined && !(Number(length) > 0))) {
+    console.error('--start takes seconds from 0, --length seconds above 0.')
     process.exit(2)
   }
   if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 400) || !(Number.isInteger(fps) && fps > 0 && fps <= 60)) {
@@ -103,7 +115,7 @@ const main = () => {
     process.exit(2)
   }
   const ffmpeg = process.env.FFMPEG || 'ffmpeg'
-  const raw = spawnSync(ffmpeg, ['-v', 'error', '-i', input, '-vf', `fps=${fps},scale=${width}:${height}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], {
+  const raw = spawnSync(ffmpeg, ['-v', 'error', ...cut, '-i', input, '-vf', `fps=${fps},scale=${width}:${height}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], {
     maxBuffer: 1024 * 1024 * 1024,
   })
   if (raw.status !== 0) {
@@ -129,7 +141,7 @@ const main = () => {
   }
   mkdirSync(out, { recursive: true })
   for (const old of readdirSync(out)) if (/^(sound(-\d+)?\.(mp3|wav)|frames(-\d+)?\.txt)$/.test(old)) rmSync(join(out, old))
-  spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', input, '-vn', '-ac', '1', '-ar', '22050', '-c:a', 'pcm_s16le', '-f', 'segment', '-segment_time', String(SOUND_PIECE_S), join(out, 'sound-%03d.wav')])
+  spawnSync(ffmpeg, ['-v', 'error', '-y', ...cut, '-i', input, '-vn', '-ac', '1', '-ar', '22050', '-c:a', 'pcm_s16le', '-f', 'segment', '-segment_time', String(SOUND_PIECE_S), join(out, 'sound-%03d.wav')])
   const sounds = readdirSync(out).filter(n => /^sound-\d{3}\.wav$/.test(n)).sort()
   const tooBig = sounds.find(n => statSync(join(out, n)).size > SOUND_MAX)
   if (tooBig) {

@@ -6567,23 +6567,31 @@ const checkBudget = async ($: EngineInterface): Promise<void> => {
 // The Approved clip: when you approve a permission prompt (or allow a delete
 // the guard asked about), Muka opens a small panel and plays a clip you
 // converted with tools/approved-clip.mjs: pixel frames drawn as SVG, the sound
-// with a Mute button. The clip lives in media/approved/, which git does not
-// track. /muka approved on|off|play switches it, or plays it now.
+// with a Mute button. Clips live in folders under media/approved/ (one picked
+// at random on each approval) and media/denied/ (one picked when you refuse);
+// git does not track media/. /muka approved on|off|play|denied switches them,
+// or plays one now.
 
 export const APPROVED_PANE = 'muka-approved'
-/** The clip's folder, under the plugin's own folder. */
+/** The clips' folder, under the plugin's own folder: one clip a subfolder (a clip right in it counts too). */
 export const APPROVED_DIR = 'media/approved'
+/** The clips played when you refuse a prompt, one a subfolder. */
+export const DENIED_DIR = 'media/denied'
+export type ClipPool = 'approved' | 'denied'
 /** How long the last frame stays before the panel closes itself. */
 const HOLD_LAST_MS = 1500
 
 export type ClipMeta = { fps: number; width: number; height: number; frames: number; framesFiles: string[]; sounds?: string[]; soundPieceSeconds?: number }
-type ApprovedClip = { meta: ClipMeta; frames: string[] }
+type ApprovedClip = { meta: ClipMeta; frames: string[]; dir: string; pool: ClipPool }
 
 /** What the panel draws: the frame shown (-1 when nothing plays), and whether the sound is off. */
 const approvedPlaying = atom({ plugin: 'muka', key: 'approvedPlay' } as const, { frame: -1, muted: false }, { shape: 'approved-play-1' })
 
 let approvedSwitch = true
-let approvedClip: ApprovedClip | null | undefined
+/** The clip playing or last played (the panel draws it). */
+let approvedClip: ApprovedClip | undefined
+/** The folder played last in each pool, so the next pick differs when there is a choice. */
+const lastPicked = new Map<ClipPool, string>()
 let clipMissingTold = false
 /** Each play gets a number; a loop whose number is no longer current stops. */
 let approvedRun = 0
@@ -6619,24 +6627,61 @@ export const wasRefused = (ran: unknown): boolean => {
 /** The key a permission prompt and its tool call share: who called, and which tool. */
 export const askKey = (agent: string | undefined, tool: string): string => `${agent || 'main'}|${tool}`
 
-/** The clip from disk, kept once found; null (looked for again next time) when there is none. */
-const loadClip = async ($: EngineInterface): Promise<ApprovedClip | null> => {
-  if (approvedClip !== undefined) return approvedClip
+/** A clip folder's name: letters, digits and dashes only, so a pick never leaves the pool's folder. */
+const CLIP_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
+/** Picks one folder at random, never the one played last when there is another. */
+export const pickClip = (dirs: string[], last: string | undefined, random: () => number = Math.random): string | undefined => {
+  const choices = dirs.length > 1 ? dirs.filter(d => d !== last) : dirs
+  if (choices.length === 0) return undefined
+  return choices[Math.min(choices.length - 1, Math.floor(random() * choices.length))]
+}
+
+/** The clip folders of a pool, relative to the plugin: each subfolder, and the pool folder itself when a clip sits right in it. */
+const clipDirs = async ($: EngineInterface, pool: ClipPool): Promise<string[]> => {
+  const base = pool === 'approved' ? APPROVED_DIR : DENIED_DIR
+  const entries = await $.fs.list(`${$.plugin.root}/${base}`).catch(() => [])
+  const dirs = entries.filter(e => e.kind === 'dir' && CLIP_NAME.test(e.name)).map(e => `${base}/${e.name}`)
+  if (entries.some(e => e.kind === 'file' && e.name === 'meta.json')) dirs.push(base)
+  return dirs.sort()
+}
+
+/** One clip folder read from disk, or null when it is missing or broken. */
+const readClip = async ($: EngineInterface, dir: string, pool: ClipPool): Promise<ApprovedClip | null> => {
   try {
-    const dir = `${$.plugin.root}/${APPROVED_DIR}`
-    const meta = JSON.parse(String(await $.fs.read(`${dir}/meta.json`))) as unknown
-    // A missing or broken clip is not kept, so a clip converted mid-chat is found at the next play.
+    const at = `${$.plugin.root}/${dir}`
+    const meta = JSON.parse(String(await $.fs.read(`${at}/meta.json`))) as unknown
     if (!isClipMeta(meta)) return null
     // Each frames file is under 4 MiB, the most one read may return.
     const frames: string[] = []
-    for (const name of meta.framesFiles) frames.push(...String(await $.fs.read(`${dir}/${name}`)).replace(/\r/g, '').split('\n'))
+    for (const name of meta.framesFiles) frames.push(...String(await $.fs.read(`${at}/${name}`)).replace(/\r/g, '').split('\n'))
     frames.splice(meta.frames)
     if (frames.length === 0 || frames[0] === '') return null
-    approvedClip = { meta: { ...meta, frames: frames.length }, frames }
+    return { meta: { ...meta, frames: frames.length }, frames, dir, pool }
   } catch {
     return null
   }
-  return approvedClip
+}
+
+/**
+ * A clip from the pool, picked at random each time (the folders are listed
+ * again, so a clip added mid-chat joins). A broken folder is skipped for the
+ * next one; null when none plays.
+ */
+const loadClip = async ($: EngineInterface, pool: ClipPool): Promise<ApprovedClip | null> => {
+  const dirs = await clipDirs($, pool)
+  while (dirs.length > 0) {
+    const dir = pickClip(dirs, lastPicked.get(pool))
+    if (dir === undefined) return null
+    // Only one clip is held at a time: a long one is tens of MB of frames.
+    const c = approvedClip?.dir === dir ? approvedClip : await readClip($, dir, pool)
+    if (c) {
+      lastPicked.set(pool, dir)
+      return c
+    }
+    dirs.splice(dirs.indexOf(dir), 1)
+  }
+  return null
 }
 
 const stopSound = (): void => {
@@ -6645,7 +6690,7 @@ const stopSound = (): void => {
 }
 
 /** Plays the sound pieces one after another until they end or Mute stops them. */
-const startSound = ($: EngineInterface, meta: ClipMeta): void => {
+const startSound = ($: EngineInterface, meta: ClipMeta, dir: string): void => {
   stopSound()
   const pieces = meta.sounds ?? []
   if (pieces.length === 0) return
@@ -6654,7 +6699,7 @@ const startSound = ($: EngineInterface, meta: ClipMeta): void => {
   void (async () => {
     for (const piece of pieces) {
       if (c.signal.aborted) return
-      await $.audio.play({ asset: `${APPROVED_DIR}/${piece}` }, { signal: c.signal }).catch(() => undefined)
+      await $.audio.play({ asset: `${dir}/${piece}` }, { signal: c.signal }).catch(() => undefined)
     }
   })()
 }
@@ -6668,28 +6713,35 @@ export const stopApproved = async ($: EngineInterface, close = true): Promise<vo
 }
 
 /**
- * Plays the clip from the start (a play already running starts over). Resolves
- * whether it started: false when the switch is off (unless forced) or there is
- * no clip. The frames run in a loop of their own, never awaited by the hook
- * that started it.
+ * Plays a clip picked at random from the pool (a play already running stops
+ * first). Resolves whether one started: false when the switch is off (unless
+ * forced) or the pool is empty. The frames run in a loop of their own, never
+ * awaited by the hook that started it.
  */
-export const playApproved = async ($: EngineInterface, force = false): Promise<boolean> => {
+export const playApproved = async ($: EngineInterface, force = false, pool: ClipPool = 'approved'): Promise<boolean> => {
   if (!force && !approvedSwitch) return false
-  const c = await loadClip($)
+  const c = await loadClip($, pool)
   if (!c) {
-    if (!clipMissingTold) {
+    // Only an empty approved pool is worth a word: the denied pool is optional.
+    if (pool === 'approved' && !clipMissingTold) {
       clipMissingTold = true
-      await $.ui.toast('Muka: no Approved clip yet. Convert one with: node tools/approved-clip.mjs <video>').catch(() => undefined)
+      await $.ui.toast('Muka: no Approved clip yet. Convert one with: node tools/approved-clip.mjs <video> --out media/approved/<name>').catch(() => undefined)
     }
     return false
   }
+  await playClip($, c)
+  return true
+}
+
+/** Plays this clip from the top. */
+const playClip = async ($: EngineInterface, c: ApprovedClip): Promise<void> => {
+  approvedClip = c
   const mine = ++approvedRun
   const muted = (await $.store.get('approvedMuted').catch(() => undefined)) === true
   await update($, approvedPlaying, () => ({ frame: 0, muted }))
-  await $.ui.open({ id: APPROVED_PANE, title: 'Approved' }).catch(() => undefined)
-  if (!muted) startSound($, c.meta)
+  await $.ui.open({ id: APPROVED_PANE, title: c.pool === 'denied' ? 'Denied' : 'Approved' }).catch(() => undefined)
+  if (!muted) startSound($, c.meta, c.dir)
   void approvedFrames($, mine, c).catch(() => undefined)
-  return true
 }
 
 /** Steps the frames by the clock; late frames are skipped, and every step moves at least one frame on. */
@@ -6719,23 +6771,27 @@ export const toggleMute = async ($: EngineInterface): Promise<void> => {
     await update($, approvedPlaying, p => ({ ...p, muted: true }))
   } else {
     await update($, approvedPlaying, p => ({ ...p, muted: false }))
-    await playApproved($, true)
+    // The same clip again, from the top, so sound and picture stay together.
+    if (approvedClip) await playClip($, approvedClip)
+    else await playApproved($, true)
   }
 }
 
-/** /muka approved [on|off|play]: the switch, or a play now. */
+/** /muka approved [on|off|play|denied]: the switch, or a random clip now. */
 export const approvedCommand = async ($: EngineInterface, arg: string | undefined): Promise<{ text: string }> => {
-  if (arg === 'play') {
-    const started = await playApproved($, true)
-    return { text: started ? 'Playing the Approved clip.' : `No Approved clip found in ${APPROVED_DIR}. Convert one with: node tools/approved-clip.mjs <video>` }
+  if (arg === 'play' || arg === 'denied') {
+    const pool: ClipPool = arg === 'denied' ? 'denied' : 'approved'
+    const started = await playApproved($, true, pool)
+    const dir = pool === 'denied' ? DENIED_DIR : APPROVED_DIR
+    return { text: started ? `Playing ${approvedClip?.dir.slice(dir.length + 1) || 'the clip'} (${pool}).` : `No clip found in ${dir}. Convert one with: node tools/approved-clip.mjs <video> --out ${dir}/<name>` }
   }
   if (arg !== undefined && arg !== 'on' && arg !== 'off') {
-    return { text: `The Approved clip is ${approvedSwitch ? 'on' : 'off'}. Use /muka approved on, off or play.` }
+    return { text: `The Approved clips are ${approvedSwitch ? 'on' : 'off'}. Use /muka approved on, off, play or denied.` }
   }
   approvedSwitch = arg === 'on' ? true : arg === 'off' ? false : !approvedSwitch
   await $.store.set('approvedVideo', approvedSwitch).catch(() => undefined)
   if (!approvedSwitch) await stopApproved($).catch(() => undefined)
-  return { text: approvedSwitch ? 'Muka plays the Approved clip each time you approve a prompt.' : 'Approved clip off.' }
+  return { text: approvedSwitch ? 'Muka plays a random clip each time you approve a prompt (and a denied one when you refuse).' : 'Approved clips off.' }
 }
 
 /** A new chat: the switch from the store, and nothing remembered from before. Called from Muka's session.start hook. */
@@ -6743,6 +6799,7 @@ export const approvedSessionStart = async ($: EngineInterface): Promise<void> =>
   approvedSwitch = (await $.store.get('approvedVideo').catch(() => undefined)) !== false
   approvedAsked.clear()
   approvedClip = undefined
+  lastPicked.clear()
   clipMissingTold = false
   approvedRun += 1
   stopSound()
@@ -6750,7 +6807,7 @@ export const approvedSessionStart = async ($: EngineInterface): Promise<void> =>
 
 /**
  * A tool call came back: if a permission prompt was shown for it and it ran,
- * you approved it, so the clip plays. Called from Muka's tool.call hook, with
+ * you answered it: a random approved clip plays, or a denied one if you refused. Called from Muka's tool.call hook, with
  * the result as the engine (permission prompt included) returned it.
  */
 export const approvedAfterCall = ($: EngineInterface, agentId: string | undefined, tool: string, ran: unknown): void => {
@@ -6759,7 +6816,7 @@ export const approvedAfterCall = ($: EngineInterface, agentId: string | undefine
   if (n === 0) return
   if (n === 1) approvedAsked.delete(key)
   else approvedAsked.set(key, n - 1)
-  if (!wasRefused(ran)) void playApproved($).catch(() => undefined)
+  void playApproved($, false, wasRefused(ran) ? 'denied' : 'approved').catch(() => undefined)
 }
 
 /** The person closed the Approved panel: the clip stops. Called from Muka's ui.close hook. */
@@ -6796,7 +6853,7 @@ const registerApproved = (on: Parameters<Register>[0]): void => {
     const body = c.frames[Math.min(s.frame, c.frames.length - 1)] ?? ''
     return (
       <Box flexDirection="column" gap={1}>
-        {Svg && e.surface !== 'terminal' ? <Svg source={frameSvg(body, width, height)} alt="Approved" width={width * 4} height={height * 4} /> : <Text bold color="green">✅ APPROVED</Text>}
+        {Svg && e.surface !== 'terminal' ? <Svg source={frameSvg(body, width, height)} alt={c.pool === 'denied' ? 'Denied' : 'Approved'} width={width * 4} height={height * 4} /> : c.pool === 'denied' ? <Text bold color="red">⛔ DENIED</Text> : <Text bold color="green">✅ APPROVED</Text>}
         <Box flexDirection="row" gap={1}>
           <Button key="approved-mute" label={s.muted ? '🔈 Unmute (plays again)' : '🔇 Mute'} variant="secondary" onPress={() => toggleMute($)} />
           <Button key="approved-close" label="Close" variant="secondary" onPress={() => stopApproved($)} />
@@ -6812,7 +6869,7 @@ export const register: Register = on => {
     const started = await next(e)
     await $.command.register({
       name: 'muka',
-      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka decisions [folder], /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka approved on|off|play, /muka webhook <https address>|test|off, /muka wakes on|off, /muka memory [on|off|clear|search <words>], /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
+      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka decisions [folder], /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka approved on|off|play|denied, /muka webhook <https address>|test|off, /muka wakes on|off, /muka memory [on|off|clear|search <words>], /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
     })
     // On in every chat unless /savvy off turned it off; the delete guard is off
     // (it never asks) unless /savvy guard on turned it on.
