@@ -84,6 +84,8 @@ const engine = (on: On, opts: { clip?: boolean; approved?: string[]; denied?: st
       const answers = text.includes('silent') ? {} : { [text]: 'Yes' }
       return { result: { questions: c.questions, answers }, text: 'ok' } as never
     }
+    // "interrupt": the prompt was cut off before you answered it.
+    if (c.command === 'interrupt') return { isError: true, result: 'aborted', text: 'Tool permission request aborted' } as never
     return (String(c.command ?? '').includes('no') ? refused : { result: {}, text: 'ok' }) as never
   })
   return { seen, clock }
@@ -134,6 +136,9 @@ test('frameSvg scales the pixels up and keeps them crisp; wasRefused and askKey'
   expect(wasRefused({ isError: true, text: 'cat: /root/x: Permission denied' })).toBe(false)
   expect(wasRefused({ isError: true, text: 'Permission to use Bash has been denied.' })).toBe(true)
   expect(wasRefused({ result: {}, text: 'ok' })).toBe(false)
+  // A prompt interrupted before you answered it did not run either.
+  expect(wasRefused({ isError: true, text: 'Tool permission request aborted' })).toBe(true)
+  expect(wasRefused({ isError: true, text: 'log: Tool permission request aborted' })).toBe(false)
   expect(askKey(undefined, 'Bash')).toBe('main|Bash')
   expect(askKey('a1', 'Bash')).toBe('a1|Bash')
 })
@@ -332,4 +337,13 @@ test('the delete guard\'s own question plays nothing', async ($, on) => {
   await clock.advance(0)
   expect(seen.asked).toEqual(['Blast radius'])
   expect(seen.played).toEqual([])
+})
+
+test('an interrupted permission prompt plays a denied clip', async ($, on) => {
+  const { seen, clock } = engine(on, { denied: ['nope'] })
+  await start($)
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'interrupt' } } as never)
+  await $.tool.call({ tool: 'Bash', command: 'interrupt' } as never)
+  await clock.advance(0)
+  expect(seen.played).toEqual(['media/denied/nope/sound-000.wav'])
 })
