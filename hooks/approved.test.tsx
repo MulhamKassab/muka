@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { APPROVED_PANE, askKey, frameSvg, isClipMeta, wasRefused } from './register'
+import { APPROVED_PANE, askKey, frameSvg, isClipMeta, pickClip, wasRefused } from './register'
 
 type Body = Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>
 type Engine = Parameters<Body>[0]
@@ -10,8 +10,13 @@ type On = Parameters<Body>[1]
 const META = { fps: 10, width: 2, height: 1, frames: 120, framesFiles: ['frames-000.txt', 'frames-001.txt'], sounds: ['sound-000.wav', 'sound-001.wav'], soundPieceSeconds: 10 }
 const FRAMES = Array.from({ length: 120 }, (_, i) => `<path fill="#${(i % 16).toString(16)}00" d="M0 0h2v1h-2z"/>`)
 
-/** An engine with a clip on disk (or none), a mock clock, and a record of what was opened, closed and played. */
-const engine = (on: On, opts: { clip?: boolean; store?: Record<string, unknown> } = {}) => {
+/**
+ * An engine with clips on disk, a mock clock, and a record of what was opened,
+ * closed and played. approved and denied name the clip folders in each pool
+ * (approved: just "alpha" unless given); legacy puts one clip right in
+ * media/approved/, as before pools.
+ */
+const engine = (on: On, opts: { clip?: boolean; approved?: string[]; denied?: string[]; legacy?: boolean; store?: Record<string, unknown> } = {}) => {
   mock.store(on, opts.store ?? {})
   mock.env(on, { USERPROFILE: 'C:\\Users\\tester' })
   const clock = mock.clock(on)
@@ -41,13 +46,25 @@ const engine = (on: On, opts: { clip?: boolean; store?: Record<string, unknown> 
   // Nothing beneath answers the prompt: it is shown to the person.
   on('classic.PermissionRequest', () => ({}) as never)
   on('prompt.context', (_, e) => ({ blocks: e.blocks }) as never)
+  const pools = () => ({ approved: opts.clip === false ? [] : (opts.approved ?? (opts.legacy ? [] : ['alpha'])), denied: opts.denied ?? [] })
+  const entry = (name: string, kind: 'dir' | 'file') => ({ name, kind, size: 0, mtimeMs: 0, isLink: false })
+  on('fs.list', (_, e) => {
+    const p = String((e as unknown as { path?: string }).path ?? '').replace(/\\/g, '/')
+    const m = /\/media\/(approved|denied)$/.exec(p)
+    if (!m) throw new Error('ENOENT')
+    const dirs = pools()[m[1] as 'approved' | 'denied'].map(n => entry(n, 'dir'))
+    const loose = m[1] === 'approved' && opts.legacy && opts.clip !== false ? [entry('meta.json', 'file')] : []
+    return { value: [...dirs, ...loose] } as never
+  })
   on('fs.read', (_, e) => {
     const p = (e as unknown as { path: string }).path.replace(/\\/g, '/')
-    if (opts.clip !== false && p.endsWith('/media/approved/meta.json')) return { value: JSON.stringify(META) } as never
+    const m = /\/media\/(approved|denied)(?:\/([\w-]+))?\/(meta\.json|frames-00[01]\.txt)$/.exec(p)
+    const pool = m ? pools()[m[1] as 'approved' | 'denied'] : []
+    const here = m && (m[2] === undefined ? m[1] === 'approved' && opts.legacy && opts.clip !== false : pool.includes(m[2]))
+    if (!m || !here) throw new Error('ENOENT')
+    if (m[3] === 'meta.json') return { value: JSON.stringify(META) } as never
     // The frames come in two files, as the converter splits a long clip.
-    if (opts.clip !== false && p.endsWith('/media/approved/frames-000.txt')) return { value: FRAMES.slice(0, 60).join('\n') } as never
-    if (opts.clip !== false && p.endsWith('/media/approved/frames-001.txt')) return { value: FRAMES.slice(60).join('\n') } as never
-    throw new Error('ENOENT')
+    return { value: (m[3] === 'frames-000.txt' ? FRAMES.slice(0, 60) : FRAMES.slice(60)).join('\n') } as never
   })
   on('fs.write', () => ({ value: undefined }) as never)
   // The tool itself: a command with "no" in it is one the person refused at the prompt.
@@ -77,6 +94,20 @@ test('isClipMeta takes a converter meta.json and refuses odd ones', () => {
   expect(isClipMeta(null)).toBe(false)
 })
 
+test('pickClip picks at random and never the same folder twice in a row when there is a choice', () => {
+  expect(pickClip([], undefined)).toBeUndefined()
+  expect(pickClip(['a'], 'a')).toBe('a')
+  expect(pickClip(['a', 'b', 'c'], undefined, () => 0)).toBe('a')
+  expect(pickClip(['a', 'b', 'c'], undefined, () => 0.99)).toBe('c')
+  expect(pickClip(['a', 'b', 'c'], 'a', () => 0)).toBe('b')
+  let last: string | undefined
+  for (let i = 0; i < 50; i++) {
+    const next = pickClip(['a', 'b', 'c'], last)
+    expect(next).not.toBe(last)
+    last = next
+  }
+})
+
 test('frameSvg scales the pixels up and keeps them crisp; wasRefused and askKey', () => {
   const svg = frameSvg(FRAMES[0]!, 96, 54)
   expect(svg).toContain('viewBox="0 0 96 54"')
@@ -104,7 +135,7 @@ test('an approved permission prompt plays the clip: the panel opens, the frames 
   await $.tool.call({ tool: 'Bash', command: 'npm test' } as never)
   await clock.advance(0)
   expect(seen.opened).toEqual([APPROVED_PANE])
-  expect(seen.played).toEqual(['media/approved/sound-000.wav'])
+  expect(seen.played).toEqual(['media/approved/alpha/sound-000.wav'])
   const ui = await $.ui.mount({ ...pane, surface: 'desktop' })
   expect(await ui.find({ type: 'Svg' })).toBeDefined()
   expect((await ui.find({ key: 'approved-mute' }))?.text).toBe('🔇 Mute')
@@ -112,7 +143,7 @@ test('an approved permission prompt plays the clip: the panel opens, the frames 
   await clock.advance(100)
   // The first sound piece ends at 10 s and the second starts.
   await clock.advance(10_000)
-  expect(seen.played).toEqual(['media/approved/sound-000.wav', 'media/approved/sound-001.wav'])
+  expect(seen.played).toEqual(['media/approved/alpha/sound-000.wav', 'media/approved/alpha/sound-001.wav'])
   expect(seen.closed).not.toContain(APPROVED_PANE)
   // Past the last frame (12 s) and the hold, the panel closes itself.
   await clock.advance(2_000)
@@ -158,14 +189,14 @@ test('Mute stops the sound and is remembered; Unmute plays the clip again from t
   expect(seen.played).toHaveLength(1)
   await ui.press({ key: 'approved-mute' })
   await clock.advance(0)
-  expect(seen.played).toEqual(['media/approved/sound-000.wav', 'media/approved/sound-000.wav'])
+  expect(seen.played).toEqual(['media/approved/alpha/sound-000.wav', 'media/approved/alpha/sound-000.wav'])
   await ui.unmount()
 })
 
 test('/muka approved off stops it playing on approval; on brings it back; Close stops a play', async ($, on) => {
   const { seen, clock } = engine(on)
   await start($)
-  expect((await $.command.run({ command: 'muka', args: 'approved off' } as never)).text).toBe('Approved clip off.')
+  expect((await $.command.run({ command: 'muka', args: 'approved off' } as never)).text).toBe('Approved clips off.')
   await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
   await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
   await clock.advance(0)
@@ -195,10 +226,10 @@ test('with no clip on disk an approval says once how to make one and plays nothi
   expect(seen.opened).toEqual([])
   expect(seen.toasts).toHaveLength(1)
   expect(seen.toasts[0]).toContain('node tools/approved-clip.mjs')
-  expect((await $.command.run({ command: 'muka', args: 'approved play' } as never)).text).toContain('No Approved clip found')
+  expect((await $.command.run({ command: 'muka', args: 'approved play' } as never)).text).toContain('No clip found in media/approved')
   // A clip converted mid-chat is found at the next play.
   disk.clip = true
-  expect((await $.command.run({ command: 'muka', args: 'approved play' } as never)).text).toBe('Playing the Approved clip.')
+  expect((await $.command.run({ command: 'muka', args: 'approved play' } as never)).text).toBe('Playing alpha (approved).')
 })
 
 test('a terminal, which has no Svg, shows APPROVED in text with the same buttons', async ($, on) => {
@@ -211,4 +242,34 @@ test('a terminal, which has no Svg, shows APPROVED in text with the same buttons
   expect(await ui.find({ type: 'Svg' })).toBeUndefined()
   expect((await ui.find({ key: 'approved-mute' }))?.text).toBe('🔇 Mute')
   await ui.unmount()
+})
+
+test('each approval picks a clip from the pool at random, never the same one twice in a row; a refusal plays a denied clip', async ($, on) => {
+  const { seen, clock } = engine(on, { approved: ['alpha', 'beta', 'gamma'], denied: ['nope'] })
+  await start($)
+  const firsts: string[] = []
+  for (let i = 0; i < 6; i++) {
+    await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
+    await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
+    await clock.advance(0)
+    firsts.push(seen.played[seen.played.length - 1]!)
+  }
+  for (const p of firsts) expect(p).toMatch(/^media\/approved\/(alpha|beta|gamma)\/sound-000\.wav$/)
+  for (let i = 1; i < firsts.length; i++) expect(firsts[i]).not.toBe(firsts[i - 1])
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
+  await $.tool.call({ tool: 'Bash', command: 'say no' } as never)
+  await clock.advance(0)
+  expect(seen.played[seen.played.length - 1]).toBe('media/denied/nope/sound-000.wav')
+  const ui = await $.ui.mount({ ...pane, surface: 'terminal' })
+  expect(await ui.findAll({ type: 'Text', text: /DENIED/ })).toHaveLength(1)
+  await ui.unmount()
+  expect((await $.command.run({ command: 'muka', args: 'approved denied' } as never)).text).toBe('Playing nope (denied).')
+})
+
+test('a clip right in media/approved/, from before pools, still plays', async ($, on) => {
+  const { seen, clock } = engine(on, { legacy: true })
+  await start($)
+  await $.command.run({ command: 'muka', args: 'approved play' } as never)
+  await clock.advance(0)
+  expect(seen.played).toEqual(['media/approved/sound-000.wav'])
 })
