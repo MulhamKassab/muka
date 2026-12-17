@@ -4062,6 +4062,7 @@ const guard = async ($: EngineInterface, e: { tool: string; command: string; age
   if (answer === ALLOW) {
     // The evidence first, so a long path never cuts it off.
     await addNotice($, 'delete-confirmed', who, `[${evidence}] ${summary} (you allowed it)`).catch(() => undefined)
+    void playApproved($).catch(() => undefined)
     return undefined
   }
   await addNotice($, 'delete-blocked', who, `[${evidence}] ${summary} (blocked)`).catch(() => undefined)
@@ -6212,6 +6213,7 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
         : 'Muka delete guard off: deletes run without asking (they are still listed under Alerts and Changes).',
     }
   }
+  if (words[0] === 'approved') return approvedCommand($, words[1])
   if (words[0] === 'ping' || words[0] === 'pings') {
     if (words[1] !== undefined && words[1] !== 'on' && words[1] !== 'off') {
       return { text: `Muka pings are ${pingsOn ? 'on' : 'off'}. Use /muka ping on or /muka ping off.` }
@@ -6561,12 +6563,251 @@ const checkBudget = async ($: EngineInterface): Promise<void> => {
 }
 
 
+// ---------------------------------------------------------------------------
+// The Approved clip: when you approve a permission prompt (or allow a delete
+// the guard asked about), Muka opens a small panel and plays a clip you
+// converted with tools/approved-clip.mjs: pixel frames drawn as SVG, the sound
+// with a Mute button. The clip lives in media/approved/, which git does not
+// track. /muka approved on|off|play switches it, or plays it now.
+
+export const APPROVED_PANE = 'muka-approved'
+/** The clip's folder, under the plugin's own folder. */
+export const APPROVED_DIR = 'media/approved'
+/** How long the last frame stays before the panel closes itself. */
+const HOLD_LAST_MS = 1500
+
+export type ClipMeta = { fps: number; width: number; height: number; frames: number; sounds?: string[]; soundPieceSeconds?: number }
+type ApprovedClip = { meta: ClipMeta; frames: string[] }
+
+/** What the panel draws: the frame shown (-1 when nothing plays), and whether the sound is off. */
+const approvedPlaying = atom({ plugin: 'muka', key: 'approvedPlay' } as const, { frame: -1, muted: false }, { shape: 'approved-play-1' })
+
+let approvedSwitch = true
+let approvedClip: ApprovedClip | null | undefined
+let clipMissingTold = false
+/** Each play gets a number; a loop whose number is no longer current stops. */
+let approvedRun = 0
+let approvedSound: AbortController | undefined
+/** Permission prompts shown and not yet settled, per agent and tool ("main|Bash"). */
+const approvedAsked = new Map<string, number>()
+
+/** Whether the Approved clip plays on approval (/muka approved on|off). */
+export const approvedIsOn = (): boolean => approvedSwitch
+
+/** Whether a meta.json read from disk describes a clip this player can draw. */
+export const isClipMeta = (m: unknown): m is ClipMeta => {
+  const o = m as Record<string, unknown> | null
+  const whole = (v: unknown, max: number) => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= max
+  const sounds = o?.sounds
+  const soundsOk = sounds === undefined || (Array.isArray(sounds) && sounds.length <= 1000 && sounds.every(n => typeof n === 'string' && /^sound-\d{3}\.wav$/.test(n)))
+  return !!o && whole(o.fps, 60) && whole(o.width, 400) && whole(o.height, 400) && whole(o.frames, 100_000) && soundsOk && (o.soundPieceSeconds === undefined || whole(o.soundPieceSeconds, 600))
+}
+
+/** The SVG document for one frame body, scaled up with crisp pixels. */
+export const frameSvg = (body: string, width: number, height: number, scale = 4): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width * scale}" height="${height * scale}" shape-rendering="crispEdges">${body}</svg>`
+
+/** Whether a tool call's result says the person refused it rather than ran it. */
+export const wasRefused = (ran: unknown): boolean => {
+  const r = ran as { deny?: unknown; isError?: unknown; text?: unknown } | undefined
+  if (!r || r.deny !== undefined) return true
+  return r.isError === true && /doesn.t want to proceed with this tool use|tool use was rejected|permission to use \S+ (?:has been|was) denied/i.test(String(r.text ?? ''))
+}
+
+/** The key a permission prompt and its tool call share: who called, and which tool. */
+export const askKey = (agent: string | undefined, tool: string): string => `${agent || 'main'}|${tool}`
+
+/** The clip from disk, kept once found; null (looked for again next time) when there is none. */
+const loadClip = async ($: EngineInterface): Promise<ApprovedClip | null> => {
+  if (approvedClip !== undefined) return approvedClip
+  try {
+    const dir = `${$.plugin.root}/${APPROVED_DIR}`
+    const meta = JSON.parse(String(await $.fs.read(`${dir}/meta.json`))) as unknown
+    // A missing or broken clip is not kept, so a clip converted mid-chat is found at the next play.
+    if (!isClipMeta(meta)) return null
+    const frames = String(await $.fs.read(`${dir}/frames.txt`)).replace(/\r/g, '').split('\n').slice(0, meta.frames)
+    if (frames.length === 0 || frames[0] === '') return null
+    approvedClip = { meta: { ...meta, frames: frames.length }, frames }
+  } catch {
+    return null
+  }
+  return approvedClip
+}
+
+const stopSound = (): void => {
+  approvedSound?.abort()
+  approvedSound = undefined
+}
+
+/** Plays the sound pieces one after another until they end or Mute stops them. */
+const startSound = ($: EngineInterface, meta: ClipMeta): void => {
+  stopSound()
+  const pieces = meta.sounds ?? []
+  if (pieces.length === 0) return
+  const c = new AbortController()
+  approvedSound = c
+  void (async () => {
+    for (const piece of pieces) {
+      if (c.signal.aborted) return
+      await $.audio.play({ asset: `${APPROVED_DIR}/${piece}` }, { signal: c.signal }).catch(() => undefined)
+    }
+  })()
+}
+
+/** Stops the clip: the loop ends, the sound stops, and (unless the person already closed it) the panel closes. */
+export const stopApproved = async ($: EngineInterface, close = true): Promise<void> => {
+  approvedRun += 1
+  stopSound()
+  await update($, approvedPlaying, s => ({ ...s, frame: -1 })).catch(() => undefined)
+  if (close) await $.ui.close({ id: APPROVED_PANE }).catch(() => undefined)
+}
+
+/**
+ * Plays the clip from the start (a play already running starts over). Resolves
+ * whether it started: false when the switch is off (unless forced) or there is
+ * no clip. The frames run in a loop of their own, never awaited by the hook
+ * that started it.
+ */
+export const playApproved = async ($: EngineInterface, force = false): Promise<boolean> => {
+  if (!force && !approvedSwitch) return false
+  const c = await loadClip($)
+  if (!c) {
+    if (!clipMissingTold) {
+      clipMissingTold = true
+      await $.ui.toast('Muka: no Approved clip yet. Convert one with: node tools/approved-clip.mjs <video>').catch(() => undefined)
+    }
+    return false
+  }
+  const mine = ++approvedRun
+  const muted = (await $.store.get('approvedMuted').catch(() => undefined)) === true
+  await update($, approvedPlaying, () => ({ frame: 0, muted }))
+  await $.ui.open({ id: APPROVED_PANE, title: 'Approved' }).catch(() => undefined)
+  if (!muted) startSound($, c.meta)
+  void approvedFrames($, mine, c).catch(() => undefined)
+  return true
+}
+
+/** Steps the frames by the clock; late frames are skipped, and every step moves at least one frame on. */
+const approvedFrames = async ($: EngineInterface, mine: number, c: ApprovedClip): Promise<void> => {
+  const step = 1000 / c.meta.fps
+  const start = await Promise.resolve($.clock.now()).catch(() => Date.now())
+  let shown = 0
+  for (;;) {
+    await $.clock.sleep(step)
+    if (mine !== approvedRun) return
+    const now = await Promise.resolve($.clock.now()).catch(() => Date.now())
+    shown = Math.max(shown + 1, Math.floor((now - start) / step))
+    if (shown >= c.frames.length) break
+    await update($, approvedPlaying, s => ({ ...s, frame: shown }))
+  }
+  await $.clock.sleep(HOLD_LAST_MS)
+  if (mine === approvedRun) await stopApproved($)
+}
+
+/** The Mute button: muting stops the sound now; unmuting plays the clip again from the top, so sound and picture stay together. */
+export const toggleMute = async ($: EngineInterface): Promise<void> => {
+  const s = await read($, approvedPlaying)
+  const muted = !s.muted
+  await $.store.set('approvedMuted', muted).catch(() => undefined)
+  if (muted) {
+    stopSound()
+    await update($, approvedPlaying, p => ({ ...p, muted: true }))
+  } else {
+    await update($, approvedPlaying, p => ({ ...p, muted: false }))
+    await playApproved($, true)
+  }
+}
+
+/** /muka approved [on|off|play]: the switch, or a play now. */
+export const approvedCommand = async ($: EngineInterface, arg: string | undefined): Promise<{ text: string }> => {
+  if (arg === 'play') {
+    const started = await playApproved($, true)
+    return { text: started ? 'Playing the Approved clip.' : `No Approved clip found in ${APPROVED_DIR}. Convert one with: node tools/approved-clip.mjs <video>` }
+  }
+  if (arg !== undefined && arg !== 'on' && arg !== 'off') {
+    return { text: `The Approved clip is ${approvedSwitch ? 'on' : 'off'}. Use /muka approved on, off or play.` }
+  }
+  approvedSwitch = arg === 'on' ? true : arg === 'off' ? false : !approvedSwitch
+  await $.store.set('approvedVideo', approvedSwitch).catch(() => undefined)
+  if (!approvedSwitch) await stopApproved($).catch(() => undefined)
+  return { text: approvedSwitch ? 'Muka plays the Approved clip each time you approve a prompt.' : 'Approved clip off.' }
+}
+
+/** A new chat: the switch from the store, and nothing remembered from before. Called from Muka's session.start hook. */
+export const approvedSessionStart = async ($: EngineInterface): Promise<void> => {
+  approvedSwitch = (await $.store.get('approvedVideo').catch(() => undefined)) !== false
+  approvedAsked.clear()
+  approvedClip = undefined
+  clipMissingTold = false
+  approvedRun += 1
+  stopSound()
+}
+
+/**
+ * A tool call came back: if a permission prompt was shown for it and it ran,
+ * you approved it, so the clip plays. Called from Muka's tool.call hook, with
+ * the result as the engine (permission prompt included) returned it.
+ */
+export const approvedAfterCall = ($: EngineInterface, agentId: string | undefined, tool: string, ran: unknown): void => {
+  const key = askKey(agentId, tool)
+  const n = approvedAsked.get(key) ?? 0
+  if (n === 0) return
+  if (n === 1) approvedAsked.delete(key)
+  else approvedAsked.set(key, n - 1)
+  if (!wasRefused(ran)) void playApproved($).catch(() => undefined)
+}
+
+/** The person closed the Approved panel: the clip stops. Called from Muka's ui.close hook. */
+export const approvedClosed = async ($: EngineInterface, id: string): Promise<void> => {
+  if (id === APPROVED_PANE) await stopApproved($, false).catch(() => undefined)
+}
+
+const registerApproved = (on: Parameters<Register>[0]): void => {
+
+  // A permission prompt is about to be shown (no hook answered it): remember it.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const answered = await next(e)
+    try {
+      const decided = (answered as { decision?: unknown } | undefined)?.decision !== undefined
+      const input = e as unknown as { tool_name?: string; agent_id?: string }
+      // A question's dialog is an ask too, but answering it approves nothing.
+      if (!decided && input.tool_name && input.tool_name !== 'AskUserQuestion') {
+        const key = askKey(input.agent_id, input.tool_name)
+        approvedAsked.set(key, (approvedAsked.get(key) ?? 0) + 1)
+      }
+    } catch {
+      // Best effort: the prompt shows as it would.
+    }
+    return answered
+  }).catch(($, e, next) => next(e))
+
+  on('ui.render', { component: 'Pane', requestId: APPROVED_PANE }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const Svg = ($.ui.resolve(e) as unknown as { Svg?: (p: { source: string; alt: string; width?: number; height?: number }) => never }).Svg
+    const s = await read($, approvedPlaying)
+    const c = approvedClip
+    if (!c || s.frame < 0) return <Text dimColor>Approved. Nothing is playing.</Text>
+    const { width, height } = c.meta
+    const body = c.frames[Math.min(s.frame, c.frames.length - 1)] ?? ''
+    return (
+      <Box flexDirection="column" gap={1}>
+        {Svg && e.surface !== 'terminal' ? <Svg source={frameSvg(body, width, height)} alt="Approved" width={width * 4} height={height * 4} /> : <Text bold color="green">✅ APPROVED</Text>}
+        <Box flexDirection="row" gap={1}>
+          <Button key="approved-mute" label={s.muted ? '🔈 Unmute (plays again)' : '🔇 Mute'} variant="secondary" onPress={() => toggleMute($)} />
+          <Button key="approved-close" label="Close" variant="secondary" onPress={() => stopApproved($)} />
+        </Box>
+      </Box>
+    )
+  })
+}
+
 export const register: Register = on => {
+  registerApproved(on)
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await $.command.register({
       name: 'muka',
-      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka decisions [folder], /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka webhook <https address>|test|off, /muka wakes on|off, /muka memory [on|off|clear|search <words>], /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
+      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka decisions [folder], /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka approved on|off|play, /muka webhook <https address>|test|off, /muka wakes on|off, /muka memory [on|off|clear|search <words>], /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
     })
     // On in every chat unless /savvy off turned it off; the delete guard is off
     // (it never asks) unless /savvy guard on turned it on.
@@ -6574,6 +6815,7 @@ export const register: Register = on => {
     isSmart = (await $.store.get('smart')) !== false
     isGuardOn = (await $.store.get('guard')) === true
     pingsOn = (await $.store.get('pings')) !== false
+    await approvedSessionStart($).catch(() => undefined)
     liveOn = (await $.store.get('live').catch(() => undefined)) !== false
     wakeGuardOn = (await $.store.get('wakeGuard').catch(() => undefined)) !== false
     webhookUrl = webhookOf(await $.store.get('webhook').catch(() => undefined)) ?? ''
@@ -6767,6 +7009,7 @@ ${largeText(rulesOff)}`)
   // every chat unless /savvy off says otherwise.
   on('ui.close', async ($, e, next) => {
     const closed = await next(e)
+    if (e.origin.kind === 'person') await approvedClosed($, e.id)
     if (e.id === PANE && e.origin.kind === 'person' && isOn) {
       isOn = false
       await refreshStatus($)
@@ -7082,6 +7325,14 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       ran = held === undefined ? await next(e) : ({ deny: held } as Awaited<ReturnType<typeof next>>)
     } finally {
       if (isSkillCall) skillCalls -= 1
+    }
+    // A permission prompt shown for this call and answered yes: the Approved clip.
+    if (held === undefined) {
+      try {
+        approvedAfterCall($, e.agentId, e.tool, ran)
+      } catch {
+        // Best effort.
+      }
     }
     // A helper handed its report back: from here its own leftover background work has nothing new to wake it for.
     try {
@@ -7930,6 +8181,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           switchBtn('models', '🛡 Model guard', modelGuardOn, cmd(`models ${modelGuardOn ? 'off' : 'on'}`)),
           switchBtn('guard', '🗑 Delete guard', isGuardOn, cmd(`guard ${isGuardOn ? 'off' : 'on'}`)),
           switchBtn('pings', '🔔 Pings', pingsOn, cmd(`ping ${pingsOn ? 'off' : 'on'}`)),
+          switchBtn('approved', '✅ Approved clip', approvedIsOn(), cmd(`approved ${approvedIsOn() ? 'off' : 'on'}`)),
           switchBtn('wakes', '💤 Wake guard', wakeGuardOn, cmd(`wakes ${wakeGuardOn ? 'off' : 'on'}`)),
           switchBtn('memory', '🗂 Task memory', memoryOn, cmd(`memory ${memoryOn ? 'off' : 'on'}`)),
           switchBtn('motion', '✨ Motion', motionOn, () => setMotion($, !motionOn)),

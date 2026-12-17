@@ -1,0 +1,33 @@
+# 0005: The Approved clip plays in a panel, as pixel frames and WAV pieces
+
+- Date: 2026-12-17
+- Status: accepted
+- Reversibility: easy
+- Enforced by: `hooks/approved.test.tsx`, `tools/tests/approved-clip.test.mjs`
+- Revisit when: the engine gets a video element, the desktop app plays more than WAV clips of 1 MiB, or a permission prompt gets an event of its own for the person's answer
+- Revisit by: 2027-03-17
+
+## Context
+
+The owner asked (17 December 2026) for Muka to show a video, with sound and a mute button, when they approve a prompt. A mod has no video, iframe or YouTube element: it draws Box, Text, Button and, on the desktop app, Svg (each source at most 131,072 characters). `$.audio.play` plays the plugin's own file; on Windows the desktop app is handed the clip, which must be a PCM WAV of at most 1 MiB. No event says "the person clicked Allow": `classic.PermissionRequest` fires when a prompt is about to be shown, and the call it was for comes back through `tool.call` once it is settled.
+
+## Options
+
+1. Open the video on YouTube in the browser on approval. Real video, but it leaves the app, and the owner chose a player inside Muka.
+2. Sound only, with a Mute button. No picture.
+3. **Chosen:** a converter (`tools/approved-clip.mjs`, ffmpeg) turns a video into small pixel frames (96x54, 10 a second), each drawn as one SVG with one path per colour, and the sound into 10-second WAV pieces under 1 MiB each. Muka plays them in a panel with Mute and Close.
+
+## Decision
+
+- **When it plays:** a `classic.PermissionRequest` that no hook answered marks the prompt as shown, keyed by agent and tool. When that agent's call of that tool comes back through Muka's `tool.call` hook and was not refused, the clip plays. A delete the guard asked about and you allowed plays it too. Every approval plays it; a new one starts it over.
+- **Mute** stops the sound at once and is remembered (`approvedMuted` in the store). Unmute plays the clip again from the top, so sound and picture stay together.
+- **The clip is local:** `media/` is in `.gitignore`. The repository ships the player and the converter, never a video.
+- **On the terminal**, which draws no Svg, the panel shows "APPROVED" in text with the same buttons; Windows terminals play no sound.
+- The code lives in `register.tsx`: the validator cannot follow `$` into a second module, and the engine allows one unmatched `session.start`, `tool.call` and `ui.close` hook per plugin, so the player's pieces are called from Muka's own.
+
+## Consequences
+
+- Picture quality is low by design: 96x54 squares in 4-bit colour.
+- A prompt shown and then answered by something other than the person (a timeout) still counts if the call ran.
+- Two prompts for the same tool by the same agent at once are matched in order, not by call id, since the event carries none.
+- A plugin reload clears the marks of prompts still open.

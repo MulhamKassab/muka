@@ -64,6 +64,7 @@ To remove what setup installed, type `/muka setup undo`; `/muka all off` switche
 | `/muka budget 5` / `/muka budget off` | A spending cap per prompt (none by default) |
 | `/muka guard on` / `/muka guard off` | Ask before shell commands delete files (off by default) |
 | `/muka ping on` / `/muka ping off` | Sound, notification and phone push (on by default) |
+| `/muka approved on` / `off` / `play` | The Approved clip: each time you approve a permission prompt (or allow a delete the guard asked about), a small panel plays a clip with its sound and a Mute button. On by default once a clip exists; `play` plays it now. Make the clip from a video you have with `node tools/approved-clip.mjs <video>` (needs ffmpeg): it writes pixel frames and 10-second WAV pieces to `media/approved/`, which git does not track |
 | `/muka webhook <https address>` / `/muka webhook test` / `/muka webhook text on` / `/muka webhook off` | Alerts to an address you choose (an ntfy topic, a Discord or Slack webhook, any https endpoint) when a question has waited 15 seconds or a long task finishes. Off by default; an alert says only that it happened unless you turn `text` on. It has its own switch: `/muka ping off` does not stop it |
 | `/muka memory on` / `/muka memory off` / `/muka memory` / `/muka memory search <words>` / `/muka memory clear` | Task memory: remembers each finished prompt's first words and the files it changed or read, per project, and gives a later prompt about the same thing one short note naming those files (off by default) |
 | `/muka wakes on` / `/muka wakes off` | The wake guard: a helper that has reported is not woken again by a command, timer or monitor it left running (on by default; a message from its starter, or one of its own helpers finishing, still wakes it) |
@@ -222,7 +223,7 @@ The prompt cache keeps what a chat has already read, so a turn pays for the new 
 
 The ☰ **Menu** tab (right after the Bridge, on every surface; `/muka menu` opens it) has a button for every command, in groups:
 
-- **Switches** (primary while on, the state in the label): Panel rules, Nudges, Model guard, Delete guard, Pings, Motion, Trim (cycles auto, on, off), Hard caps, Depth (cycles 2, 3, no limit), and Budget cycle (off, $2, $5, $10).
+- **Switches** (primary while on, the state in the label): Panel rules, Nudges, Model guard, Delete guard, Pings, Approved clip, Motion, Trim (cycles auto, on, off), Hard caps, Depth (cycles 2, 3, no limit), and Budget cycle (off, $2, $5, $10).
 - **Modes:** Design, Architecture and Analysis, each a switch (see [Modes](#modes)).
 - **Views:** Rules, Context, Report, Alerts, Changes, Activity.
 - **Actions:** Wrap up all, Stop helpers, Verify, Handoff, Compact hint.
