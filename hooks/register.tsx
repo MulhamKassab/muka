@@ -6618,11 +6618,11 @@ export const isClipMeta = (m: unknown): m is ClipMeta => {
 export const frameSvg = (body: string, width: number, height: number, scale = 4): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width * scale}" height="${height * scale}" shape-rendering="crispEdges">${body}</svg>`
 
-/** Whether a tool call's result says the person refused it rather than ran it. */
+/** Whether a tool call's result says the person refused it, or its prompt was interrupted, rather than ran it. */
 export const wasRefused = (ran: unknown): boolean => {
   const r = ran as { deny?: unknown; isError?: unknown; text?: unknown } | undefined
   if (!r || r.deny !== undefined) return true
-  return r.isError === true && /doesn.t want to proceed with this tool use|tool use was rejected|permission to use \S+ (?:has been|was) denied/i.test(String(r.text ?? ''))
+  return r.isError === true && /doesn.t want to proceed with this tool use|tool use was rejected|permission to use \S+ (?:has been|was) denied|^Tool permission request aborted/i.test(String(r.text ?? ''))
 }
 
 /**
@@ -6632,7 +6632,7 @@ export const wasRefused = (ran: unknown): boolean => {
 export const questionPool = (ran: unknown): ClipPool | undefined => {
   const r = ran as { isError?: unknown; text?: unknown; result?: { answers?: object; response?: unknown } } | undefined
   if (wasRefused(ran)) return 'denied'
-  if (r?.isError === true) return /permission request aborted/i.test(String(r.text ?? '')) ? 'denied' : undefined
+  if (r?.isError === true) return undefined
   const answers = r?.result?.answers
   return answers && Object.keys(answers).length === 0 && !r?.result?.response ? 'denied' : 'approved'
 }
