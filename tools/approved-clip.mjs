@@ -76,8 +76,8 @@ const main = () => {
     console.error('Give the video file: node tools/approved-clip.mjs <video> [--out <folder>]')
     process.exit(2)
   }
-  if (![width, height, fps].every(n => Number.isInteger(n) && n > 0 && n <= 400)) {
-    console.error('--width, --height and --fps take whole numbers from 1 to 400.')
+  if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 400) || !(Number.isInteger(fps) && fps > 0 && fps <= 60)) {
+    console.error('--width and --height take whole numbers from 1 to 400, --fps from 1 to 60 (the most the player takes).')
     process.exit(2)
   }
   const ffmpeg = process.env.FFMPEG || 'ffmpeg'

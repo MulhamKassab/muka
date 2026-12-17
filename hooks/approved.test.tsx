@@ -81,6 +81,10 @@ test('frameSvg scales the pixels up and keeps them crisp; wasRefused and askKey'
   expect(wasRefused({ deny: 'no' })).toBe(true)
   expect(wasRefused({ isError: true, text: "The user doesn't want to proceed with this tool use." })).toBe(true)
   expect(wasRefused({ isError: true, text: 'exit code 1' })).toBe(false)
+  // A command's own failure that only mentions these words still ran: you approved it.
+  expect(wasRefused({ isError: true, text: ' ! [rejected]        main -> main (fetch first)' })).toBe(false)
+  expect(wasRefused({ isError: true, text: 'cat: /root/x: Permission denied' })).toBe(false)
+  expect(wasRefused({ isError: true, text: 'Permission to use Bash has been denied.' })).toBe(true)
   expect(wasRefused({ result: {}, text: 'ok' })).toBe(false)
   expect(askKey(undefined, 'Bash')).toBe('main|Bash')
   expect(askKey('a1', 'Bash')).toBe('a1|Bash')
@@ -121,6 +125,9 @@ test('no prompt, no clip; a refused prompt plays nothing; an agent\'s prompt cou
   await $.tool.call({ tool: 'Bash', command: 'say no' } as never)
   await $.classic.PermissionRequest({ tool_name: 'Edit', agent_id: 'a1', tool_input: {} } as never)
   await $.tool.call({ tool: 'Edit', file_path: 'C:\\work\\a.ts', old_string: 'a', new_string: 'b' } as never)
+  // Answering a question approves nothing.
+  await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: {} } as never)
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
   await clock.advance(0)
   expect(seen.opened).toEqual([])
   await $.tool.call({ tool: 'Edit', file_path: 'C:\\work\\a.ts', old_string: 'a', new_string: 'b', agentId: 'a1' } as never)
@@ -172,8 +179,9 @@ test('/muka approved off stops it playing on approval; on brings it back; Close 
   await ui.unmount()
 })
 
-test('with no clip on disk an approval says once how to make one, and plays nothing', async ($, on) => {
-  const { seen, clock } = engine(on, { clip: false })
+test('with no clip on disk an approval says once how to make one and plays nothing; a clip converted later is found', async ($, on) => {
+  const disk = { clip: false }
+  const { seen, clock } = engine(on, disk)
   await start($)
   for (let i = 0; i < 2; i++) {
     await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
@@ -184,6 +192,9 @@ test('with no clip on disk an approval says once how to make one, and plays noth
   expect(seen.toasts).toHaveLength(1)
   expect(seen.toasts[0]).toContain('node tools/approved-clip.mjs')
   expect((await $.command.run({ command: 'muka', args: 'approved play' } as never)).text).toContain('No Approved clip found')
+  // A clip converted mid-chat is found at the next play.
+  disk.clip = true
+  expect((await $.command.run({ command: 'muka', args: 'approved play' } as never)).text).toBe('Playing the Approved clip.')
 })
 
 test('a terminal, which has no Svg, shows APPROVED in text with the same buttons', async ($, on) => {

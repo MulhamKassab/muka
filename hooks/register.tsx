@@ -6611,23 +6611,25 @@ export const frameSvg = (body: string, width: number, height: number, scale = 4)
 export const wasRefused = (ran: unknown): boolean => {
   const r = ran as { deny?: unknown; isError?: unknown; text?: unknown } | undefined
   if (!r || r.deny !== undefined) return true
-  return r.isError === true && /doesn.t want to proceed|rejected|was denied|permission/i.test(String(r.text ?? ''))
+  return r.isError === true && /doesn.t want to proceed with this tool use|tool use was rejected|permission to use \S+ (?:has been|was) denied/i.test(String(r.text ?? ''))
 }
 
 /** The key a permission prompt and its tool call share: who called, and which tool. */
 export const askKey = (agent: string | undefined, tool: string): string => `${agent || 'main'}|${tool}`
 
-/** The clip from disk, read once per load; null when there is none. */
+/** The clip from disk, kept once found; null (looked for again next time) when there is none. */
 const loadClip = async ($: EngineInterface): Promise<ApprovedClip | null> => {
   if (approvedClip !== undefined) return approvedClip
   try {
     const dir = `${$.plugin.root}/${APPROVED_DIR}`
     const meta = JSON.parse(String(await $.fs.read(`${dir}/meta.json`))) as unknown
-    if (!isClipMeta(meta)) return (approvedClip = null)
+    // A missing or broken clip is not kept, so a clip converted mid-chat is found at the next play.
+    if (!isClipMeta(meta)) return null
     const frames = String(await $.fs.read(`${dir}/frames.txt`)).replace(/\r/g, '').split('\n').slice(0, meta.frames)
-    approvedClip = frames.length > 0 && frames[0] !== '' ? { meta: { ...meta, frames: frames.length }, frames } : null
+    if (frames.length === 0 || frames[0] === '') return null
+    approvedClip = { meta: { ...meta, frames: frames.length }, frames }
   } catch {
-    approvedClip = null
+    return null
   }
   return approvedClip
 }
@@ -6768,7 +6770,8 @@ const registerApproved = (on: Parameters<Register>[0]): void => {
     try {
       const decided = (answered as { decision?: unknown } | undefined)?.decision !== undefined
       const input = e as unknown as { tool_name?: string; agent_id?: string }
-      if (!decided && input.tool_name) {
+      // A question's dialog is an ask too, but answering it approves nothing.
+      if (!decided && input.tool_name && input.tool_name !== 'AskUserQuestion') {
         const key = askKey(input.agent_id, input.tool_name)
         approvedAsked.set(key, (approvedAsked.get(key) ?? 0) + 1)
       }
