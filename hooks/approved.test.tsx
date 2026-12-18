@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { APPROVED_PANE, askKey, frameSvg, isClipMeta, pickClip, wasRefused } from './register'
+import { APPROVED_PANE, CLIP_POOLS, askKey, commandPool, frameSvg, isClipMeta, noticePool, pickClip, wasRefused } from './register'
 
 type Body = Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>
 type Engine = Parameters<Body>[0]
@@ -16,7 +16,7 @@ const FRAMES = Array.from({ length: 120 }, (_, i) => `<path fill="#${(i % 16).to
  * (approved: just "alpha" unless given); legacy puts one clip right in
  * media/approved/, as before pools.
  */
-const engine = (on: On, opts: { clip?: boolean; approved?: string[]; denied?: string[]; legacy?: boolean; store?: Record<string, unknown> } = {}) => {
+const engine = (on: On, opts: { clip?: boolean; approved?: string[]; denied?: string[]; pools?: Record<string, string[]>; legacy?: boolean; store?: Record<string, unknown> } = {}) => {
   mock.store(on, opts.store ?? {})
   mock.env(on, { USERPROFILE: 'C:\\Users\\tester' })
   const clock = mock.clock(on)
@@ -48,20 +48,24 @@ const engine = (on: On, opts: { clip?: boolean; approved?: string[]; denied?: st
   // Nothing beneath answers the prompt: it is shown to the person.
   on('classic.PermissionRequest', () => ({}) as never)
   on('prompt.context', (_, e) => ({ blocks: e.blocks }) as never)
-  const pools = () => ({ approved: opts.clip === false ? [] : (opts.approved ?? (opts.legacy ? [] : ['alpha'])), denied: opts.denied ?? [] })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  let spawned = 0
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: `agent-${++spawned}` }))
+  on('turn.complete', (_, e) => ({ text: e.answer, usage: e.usage }))
+  const pools = (): Record<string, string[]> => ({ approved: opts.clip === false ? [] : (opts.approved ?? (opts.legacy ? [] : ['alpha'])), denied: opts.denied ?? [], ...(opts.pools ?? {}) })
   const entry = (name: string, kind: 'dir' | 'file') => ({ name, kind, size: 0, mtimeMs: 0, isLink: false })
   on('fs.list', (_, e) => {
     const p = String((e as unknown as { path?: string }).path ?? '').replace(/\\/g, '/')
-    const m = /\/media\/(approved|denied)$/.exec(p)
+    const m = /\/media\/([a-z]+)$/.exec(p)
     if (!m) throw new Error('ENOENT')
-    const dirs = pools()[m[1] as 'approved' | 'denied'].map(n => entry(n, 'dir'))
+    const dirs = (pools()[m[1]!] ?? []).map(n => entry(n, 'dir'))
     const loose = m[1] === 'approved' && opts.legacy && opts.clip !== false ? [entry('meta.json', 'file')] : []
     return { value: [...dirs, ...loose] } as never
   })
   on('fs.read', (_, e) => {
     const p = (e as unknown as { path: string }).path.replace(/\\/g, '/')
-    const m = /\/media\/(approved|denied)(?:\/([\w-]+))?\/(meta\.json|frames-00[01]\.txt)$/.exec(p)
-    const pool = m ? pools()[m[1] as 'approved' | 'denied'] : []
+    const m = /\/media\/([a-z]+)(?:\/([\w-]+))?\/(meta\.json|frames-00[01]\.txt)$/.exec(p)
+    const pool = m ? (pools()[m[1]!] ?? []) : []
     const here = m && (m[2] === undefined ? m[1] === 'approved' && opts.legacy && opts.clip !== false : pool.includes(m[2]))
     if (!m || !here) throw new Error('ENOENT')
     if (m[3] === 'meta.json') return { value: JSON.stringify(META) } as never
@@ -86,6 +90,8 @@ const engine = (on: On, opts: { clip?: boolean; approved?: string[]; denied?: st
     }
     // "interrupt": the prompt was cut off before you answered it.
     if (c.command === 'interrupt') return { isError: true, result: 'aborted', text: 'Tool permission request aborted' } as never
+    // "FAIL": the command ran and exited with an error.
+    if (String(c.command ?? '').includes('FAIL')) return { isError: true, result: {}, text: 'Exit code 1' } as never
     return (String(c.command ?? '').includes('no') ? refused : { result: {}, text: 'ok' }) as never
   })
   return { seen, clock }
@@ -403,5 +409,171 @@ test('the random buttons play from their pool, and an empty pool shows how to ad
   await ui.press({ key: 'clips-random-approved' })
   await clock.advance(0)
   expect(seen.played).toEqual(['media/approved/alpha/sound-000.wav'])
+  await ui.unmount()
+})
+
+// ---------------------------------------------------------------------------
+// More pools: each plays at its own kind of moment, with a switch of its own.
+
+const answered = (over: Record<string, unknown> = {}) => ({ answer: 'ok', durationMs: 1000, isAborted: false, turnId: 't1', reason: 'answer', ...over }) as never
+const sent = (text: string, over: Record<string, unknown> = {}) => ({ text, ...over }) as never
+
+test('the pools: a table of unique ids, approved and denied on by default, and the pure pickers', () => {
+  const ids = CLIP_POOLS.map(p => p.id)
+  expect(new Set(ids).size).toBe(ids.length)
+  expect(ids.length).toBeGreaterThanOrEqual(10)
+  for (const id of ['approved', 'denied', 'finished', 'failed', 'shipped', 'alert', 'budget'] as const) expect(CLIP_POOLS.find(p => p.id === id)?.defaultOn).toBe(true)
+  for (const id of ['helper', 'question', 'sent', 'start'] as const) expect(CLIP_POOLS.find(p => p.id === id)?.defaultOn).toBe(false)
+  // A failing test, build or lint run is Failed; a git commit or push that went through is Shipped; nothing else counts.
+  expect(commandPool('Bash', 'npm test', { isError: true, text: 'Exit code 1' })).toBe('failed')
+  expect(commandPool('PowerShell', 'pnpm run lint', { isError: true, text: 'Exit code 1' })).toBe('failed')
+  expect(commandPool('Bash', 'bash tools/test-batches.sh', { isError: true, text: 'Exit code 1' })).toBe('failed')
+  expect(commandPool('Bash', 'cat missing.txt', { isError: true, text: 'Exit code 1' })).toBeUndefined()
+  expect(commandPool('Bash', 'npm test', { result: {}, text: 'ok' })).toBeUndefined()
+  expect(commandPool('Bash', 'npm test', { isError: true, text: "The user doesn't want to proceed with this tool use." })).toBeUndefined()
+  expect(commandPool('Bash', 'git commit -m "x"', { result: {}, text: 'ok' })).toBe('shipped')
+  expect(commandPool('Bash', "git -c credential.helper= push origin main", { result: {}, text: 'ok' })).toBe('shipped')
+  expect(commandPool('Bash', 'gh pr create --title x', { result: {}, text: 'ok' })).toBe('shipped')
+  expect(commandPool('Bash', 'git push --dry-run', { result: {}, text: 'ok' })).toBeUndefined()
+  expect(commandPool('Bash', 'git push origin main', { isError: true, text: 'rejected' })).toBeUndefined()
+  expect(commandPool('Bash', 'git status', { result: {}, text: 'ok' })).toBeUndefined()
+  expect(commandPool('Read', 'git push', { result: {}, text: 'ok' })).toBeUndefined()
+  // Alerts and the budget come from Muka's own notices.
+  expect(noticePool('error')).toBe('alert')
+  expect(noticePool('failed')).toBe('alert')
+  expect(noticePool('risky')).toBe('alert')
+  expect(noticePool('outside')).toBe('alert')
+  expect(noticePool('cost')).toBe('budget')
+  expect(noticePool('waste')).toBeUndefined()
+  expect(noticePool('denied')).toBeUndefined()
+})
+
+test('Main finishing its turn plays a Finished clip; an aborted turn does not', async ($, on) => {
+  const { seen, clock } = engine(on, { pools: { finished: ['done'] } })
+  await start($)
+  await $.turn.complete(answered({ reason: 'aborted', isAborted: true }))
+  await clock.advance(0)
+  expect(seen.played).toEqual([])
+  await $.turn.complete(answered())
+  await clock.advance(0)
+  expect(seen.played).toEqual(['media/finished/done/sound-000.wav'])
+  expect(seen.opened).toEqual([APPROVED_PANE])
+})
+
+test('a failed test command plays Failed, a pushed commit Shipped; a command that needed a prompt plays only its approved clip', async ($, on) => {
+  const { seen, clock } = engine(on, { pools: { failed: ['oops'], shipped: ['yay'] } })
+  await start($)
+  await $.tool.call({ tool: 'Bash', command: 'npm test FAIL' } as never)
+  await clock.advance(0)
+  expect(seen.played).toEqual(['media/failed/oops/sound-000.wav'])
+  await $.tool.call({ tool: 'Bash', command: 'cat FAIL' } as never)
+  await clock.advance(0)
+  expect(seen.played).toHaveLength(1)
+  await $.tool.call({ tool: 'Bash', command: 'git push origin main' } as never)
+  await clock.advance(0)
+  expect(seen.played.at(-1)).toBe('media/shipped/yay/sound-000.wav')
+  // A helper's command is not Main's.
+  const before = seen.played.length
+  await $.tool.call({ tool: 'Bash', command: 'git push origin x', agentId: 'a1' } as never)
+  await clock.advance(0)
+  expect(seen.played).toHaveLength(before)
+  // The prompt for this one was shown and answered: its approved clip, not a second one.
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' } } as never)
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)
+  await clock.advance(0)
+  expect(seen.played.at(-1)).toBe('media/approved/alpha/sound-000.wav')
+})
+
+test('a helper that failed raises an alert clip; a helper that finished plays Helper once that pool is on', async ($, on) => {
+  const { seen, clock } = engine(on, { pools: { alert: ['siren'], helper: ['hi'] } })
+  await start($)
+  await $.agent.spawn({ subagentType: 'Explore', description: 'Look', prompt: 'x', model: 'haiku' } as never)
+  await $.turn.complete(answered({ agentId: 'agent-1', reason: 'error', turnId: 'h1' }))
+  await clock.advance(0)
+  expect(seen.played).toEqual(['media/alert/siren/sound-000.wav'])
+  // Helper is off until you switch it on.
+  await $.agent.spawn({ subagentType: 'Explore', description: 'Look again', prompt: 'x', model: 'haiku' } as never)
+  await $.turn.complete(answered({ agentId: 'agent-2', turnId: 'h2' }))
+  await clock.advance(0)
+  expect(seen.played).toHaveLength(1)
+  await $.command.run({ command: 'muka', args: 'clips helper on' } as never)
+  await $.agent.spawn({ subagentType: 'Explore', description: 'And again', prompt: 'x', model: 'haiku' } as never)
+  await $.turn.complete(answered({ agentId: 'agent-3', turnId: 'h3' }))
+  await clock.advance(0)
+  expect(seen.played.at(-1)).toBe('media/helper/hi/sound-000.wav')
+})
+
+test('Sent, Start and Question are off until switched on, then play at their moment', async ($, on) => {
+  const { seen, clock } = engine(on, { pools: { sent: ['go'], start: ['hello'], question: ['huh'] } })
+  await start($)
+  await $.prompt.submit(sent('fix the typo'))
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'Which one?', header: 'Pick', options: [{ label: 'Yes' }] }] } as never)
+  await clock.advance(0)
+  expect(seen.played.filter(p => /sent|start|question/.test(p))).toEqual([])
+  for (const pool of ['sent', 'start', 'question']) await $.command.run({ command: 'muka', args: `clips ${pool} on` } as never)
+  seen.played.length = 0
+  await $.prompt.submit(sent('fix the typo again'))
+  await clock.advance(0)
+  expect(seen.played).toEqual(['media/sent/go/sound-000.wav'])
+  // A command, or a note Muka sent itself, is not a prompt you sent.
+  await $.prompt.submit(sent('/compact', { command: 'compact' }))
+  await $.prompt.submit(sent('meta', { isMeta: true }))
+  await clock.advance(0)
+  expect(seen.played).toHaveLength(1)
+  // A new chat plays Start.
+  await start($)
+  await clock.advance(0)
+  expect(seen.played.at(-1)).toBe('media/start/hello/sound-000.wav')
+  // The question's clip plays as it is asked; your answer then plays the approved one.
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'Which one?', header: 'Pick', options: [{ label: 'Yes' }] }] } as never)
+  await clock.advance(0)
+  expect(seen.played.slice(-2)).toEqual(['media/question/huh/sound-000.wav', 'media/approved/alpha/sound-000.wav'])
+})
+
+test('/muka clips lists the pools, switches one, remembers it across chats, and plays one now; the master switch still wins', async ($, on) => {
+  const { seen, clock } = engine(on, { pools: { finished: ['done'] }, store: { clipPools: { finished: false } } })
+  await start($)
+  const list = (await $.command.run({ command: 'muka', args: 'clips' } as never)).text
+  for (const p of CLIP_POOLS) expect(list).toContain(p.title)
+  expect(list).toMatch(/Finished.*off/)
+  // Saved off: nothing plays until it is switched on.
+  await $.turn.complete(answered())
+  await clock.advance(0)
+  expect(seen.played).toEqual([])
+  expect((await $.command.run({ command: 'muka', args: 'clips finished on' } as never)).text).toMatch(/Finished clips on/)
+  await $.turn.complete(answered({ turnId: 't2' }))
+  await clock.advance(0)
+  expect(seen.played).toEqual(['media/finished/done/sound-000.wav'])
+  // A pool plays now on request, switch or no switch.
+  await $.command.run({ command: 'muka', args: 'clips finished off' } as never)
+  const r = await $.command.run({ command: 'muka', args: 'clips play finished' } as never)
+  await clock.advance(0)
+  expect(r.text).toMatch(/Playing done \(finished\)/)
+  expect(seen.played).toHaveLength(2)
+  expect((await $.command.run({ command: 'muka', args: 'clips nope on' } as never)).text).toMatch(/No pool called nope/)
+  // The master switch turns every pool off.
+  await $.command.run({ command: 'muka', args: 'clips finished on' } as never)
+  await $.command.run({ command: 'muka', args: 'approved off' } as never)
+  await $.turn.complete(answered({ turnId: 't3' }))
+  await clock.advance(0)
+  expect(seen.played).toHaveLength(2)
+})
+
+test('the Clips view has a section and a switch for every pool', async ($, on) => {
+  const { seen, clock } = engine(on, { pools: { finished: ['done', 'dusk'] } })
+  await start($)
+  const ui = await mountMain($)
+  await ui.press({ key: 'menu-view-clips' })
+  for (const p of CLIP_POOLS) expect(await ui.find({ key: `clips-switch-${p.id}` })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '🏁 Finished (2)' })).toBeDefined()
+  expect(String((await ui.find({ key: 'clips-switch-finished' }))?.props.label)).toMatch(/on$/)
+  expect(String((await ui.find({ key: 'clips-switch-helper' }))?.props.label)).toMatch(/off$/)
+  await ui.press({ key: 'clips-switch-finished' })
+  expect(String((await ui.find({ key: 'clips-switch-finished' }))?.props.label)).toMatch(/off$/)
+  await ui.press({ key: 'clips-switch-helper' })
+  expect(String((await ui.find({ key: 'clips-switch-helper' }))?.props.label)).toMatch(/on$/)
+  await ui.press({ key: 'clip-finished-dusk' })
+  await clock.advance(0)
+  expect(seen.played).toEqual(['media/finished/dusk/sound-000.wav'])
   await ui.unmount()
 })

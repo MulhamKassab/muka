@@ -3579,6 +3579,9 @@ const agentLabel =(list: SubAgent[], agentId: string | undefined): string =>
 const addNotice = async ($: EngineInterface, kind: NoticeKind, agent: string, text: string): Promise<void> => {
   const notice: Notice = { id: `${Date.now()}-${++noticeSeq}`, kind, agent, text: clip(clean(text), 240), at: Date.now() }
   await update($, notices, list => [...list, notice].slice(-NOTICES_KEPT))
+  // The notices that want you play an Alert clip; a budget step, a Budget clip.
+  const pool = noticePool(kind)
+  if (pool) void playApproved($, false, pool).catch(() => undefined)
 }
 
 /**
@@ -6214,6 +6217,7 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
     }
   }
   if (words[0] === 'approved') return approvedCommand($, words[1])
+  if (words[0] === 'clips') return clipsCommand($, words.slice(1))
   if (words[0] === 'ping' || words[0] === 'pings') {
     if (words[1] !== undefined && words[1] !== 'on' && words[1] !== 'off') {
       return { text: `Muka pings are ${pingsOn ? 'on' : 'off'}. Use /muka ping on or /muka ping off.` }
@@ -6578,7 +6582,32 @@ export const APPROVED_PANE = 'muka-approved'
 export const APPROVED_DIR = 'media/approved'
 /** The clips played when you refuse a prompt, one a subfolder. */
 export const DENIED_DIR = 'media/denied'
-export type ClipPool = 'approved' | 'denied'
+/**
+ * The pools of clips. Each plays at one kind of moment, a clip picked at random
+ * from the folders under media/<id>/. approved and denied are on by default; so
+ * are the rare or useful moments. The chatty ones (a helper's report, your own
+ * prompt, a new chat, a question being asked) are off until you switch them on:
+ * /muka clips <pool> on, or the Clips view.
+ */
+export const CLIP_POOLS = [
+  { id: 'approved', icon: '✅', title: 'Approved', when: 'you approve a permission prompt or answer a question', defaultOn: true },
+  { id: 'denied', icon: '⛔', title: 'Denied', when: 'you refuse or interrupt a prompt, or dismiss a question', defaultOn: true },
+  { id: 'finished', icon: '🏁', title: 'Finished', when: 'Main finishes its turn', defaultOn: true },
+  { id: 'failed', icon: '💥', title: 'Failed', when: 'a test, build or lint command Main ran fails', defaultOn: true },
+  { id: 'shipped', icon: '🚀', title: 'Shipped', when: 'a git commit or push, or a pull request, goes through', defaultOn: true },
+  { id: 'alert', icon: '🚨', title: 'Alert', when: 'Muka raises an alert (an error, a failed helper, a risky step)', defaultOn: true },
+  { id: 'budget', icon: '💲', title: 'Budget', when: 'a budget step is reached', defaultOn: true },
+  { id: 'helper', icon: '🤝', title: 'Helper', when: 'a helper hands back its report', defaultOn: false },
+  { id: 'question', icon: '❓', title: 'Question', when: 'Claude asks you a question (before you answer)', defaultOn: false },
+  { id: 'sent', icon: '✉️', title: 'Sent', when: 'you send a prompt', defaultOn: false },
+  { id: 'start', icon: '👋', title: 'Start', when: 'a chat starts', defaultOn: false },
+] as const
+export type ClipPool = (typeof CLIP_POOLS)[number]['id']
+const poolInfo = (pool: ClipPool): (typeof CLIP_POOLS)[number] => CLIP_POOLS.find(p => p.id === pool) ?? CLIP_POOLS[0]
+/** A pool's folder, under the plugin's own folder. */
+export const poolDir = (pool: ClipPool): string => `media/${pool}`
+/** The pools drawn in red on a terminal, where there is no picture. */
+const BAD_POOLS: readonly ClipPool[] = ['denied', 'failed', 'alert']
 /** How long the last frame stays before the panel closes itself. */
 const HOLD_LAST_MS = 1500
 
@@ -6589,6 +6618,10 @@ type ApprovedClip = { meta: ClipMeta; frames: string[]; dir: string; pool: ClipP
 const approvedPlaying = atom({ plugin: 'muka', key: 'approvedPlay' } as const, { frame: -1, muted: false }, { shape: 'approved-play-1' })
 
 let approvedSwitch = true
+/** The pool switches you set (the store's clipPools); a pool not in it follows its default. */
+const poolSwitch = new Map<ClipPool, boolean>()
+/** Whether a pool plays on its own: its switch, else its default. (The Approved clips switch above them all.) */
+export const poolIsOn = (pool: ClipPool): boolean => poolSwitch.get(pool) ?? poolInfo(pool).defaultOn
 /** The clip playing or last played (the panel draws it). */
 let approvedClip: ApprovedClip | undefined
 /** The folder played last in each pool, so the next pick differs when there is a choice. */
@@ -6652,7 +6685,7 @@ export const pickClip = (dirs: string[], last: string | undefined, random: () =>
 
 /** The clip folders of a pool, relative to the plugin: each subfolder, and the pool folder itself when a clip sits right in it. */
 const clipDirs = async ($: EngineInterface, pool: ClipPool): Promise<string[]> => {
-  const base = pool === 'approved' ? APPROVED_DIR : DENIED_DIR
+  const base = poolDir(pool)
   const entries = await $.fs.list(`${$.plugin.root}/${base}`).catch(() => [])
   const dirs = entries.filter(e => e.kind === 'dir' && CLIP_NAME.test(e.name)).map(e => `${base}/${e.name}`)
   if (entries.some(e => e.kind === 'file' && e.name === 'meta.json')) dirs.push(base)
@@ -6732,7 +6765,7 @@ export const stopApproved = async ($: EngineInterface, close = true): Promise<vo
  * awaited by the hook that started it.
  */
 export const playApproved = async ($: EngineInterface, force = false, pool: ClipPool = 'approved'): Promise<boolean> => {
-  if (!force && !approvedSwitch) return false
+  if (!force && (!approvedSwitch || !poolIsOn(pool))) return false
   const c = await loadClip($, pool)
   if (!c) {
     // Only an empty approved pool is worth a word: the denied pool is optional.
@@ -6752,7 +6785,7 @@ const playClip = async ($: EngineInterface, c: ApprovedClip): Promise<void> => {
   const mine = ++approvedRun
   const muted = (await $.store.get('approvedMuted').catch(() => undefined)) === true
   await update($, approvedPlaying, () => ({ frame: 0, muted }))
-  await $.ui.open({ id: APPROVED_PANE, title: c.pool === 'denied' ? 'Denied' : 'Approved' }).catch(() => undefined)
+  await $.ui.open({ id: APPROVED_PANE, title: poolInfo(c.pool).title }).catch(() => undefined)
   if (!muted) startSound($, c.meta, c.dir)
   void approvedFrames($, mine, c).catch(() => undefined)
 }
@@ -6807,9 +6840,59 @@ export const approvedCommand = async ($: EngineInterface, arg: string | undefine
   return { text: approvedSwitch ? 'Muka plays a random clip each time you approve a prompt or answer a question (and a denied one when you refuse or dismiss it).' : 'Approved clips off.' }
 }
 
+/**
+ * The pool a Bash or PowerShell result belongs to, if any: Failed when a test,
+ * build or lint command exited with an error, Shipped when a git commit or push
+ * (or a pull request) went through. A refused command is neither.
+ */
+export const commandPool = (tool: string, command: unknown, ran: unknown): ClipPool | undefined => {
+  if ((tool !== 'Bash' && tool !== 'PowerShell') || typeof command !== 'string' || wasRefused(ran)) return undefined
+  const r = ran as { isError?: unknown } | undefined
+  if (r?.isError === true) return /\b(?:test|tests|jest|vitest|pytest|mocha|tsc|typecheck|lint|eslint|build|mvn|gradle)\b/i.test(command) ? 'failed' : undefined
+  if (/--dry-run/.test(command)) return undefined
+  return /\bgit\b[^|&;\n]*\s(?:commit|push)(?:\s|$)/.test(command) || /\bgh\s+pr\s+(?:create|merge)\b/.test(command) ? 'shipped' : undefined
+}
+
+/** The pool one of Muka's own notices plays from: the ones that want you (Alert), and the budget step (Budget). */
+export const noticePool = (kind: string): ClipPool | undefined =>
+  kind === 'error' || kind === 'failed' || kind === 'risky' || kind === 'outside' ? 'alert' : kind === 'cost' ? 'budget' : undefined
+
+/** Switches one pool on or off and remembers it. */
+export const setClipPool = async ($: EngineInterface, pool: ClipPool, want: boolean): Promise<void> => {
+  poolSwitch.set(pool, want)
+  await $.store.set('clipPools', Object.fromEntries(poolSwitch)).catch(() => undefined)
+}
+
+/** /muka clips [<pool> [on|off]] | play <pool>: the pools and their switches, or one clip now. */
+export const clipsCommand = async ($: EngineInterface, words: string[]): Promise<{ text: string }> => {
+  const names = CLIP_POOLS.map(p => p.id).join(', ')
+  const [a, b] = words
+  const find = (id: string | undefined) => CLIP_POOLS.find(p => p.id === id)
+  if (a === 'play') {
+    const pool = find(b)
+    if (!pool) return { text: `No pool called ${b ?? ''}. Pools: ${names}.` }
+    const started = await playApproved($, true, pool.id)
+    return { text: started ? `Playing ${approvedClip?.dir.slice(poolDir(pool.id).length + 1) || 'the clip'} (${pool.id}).` : `No clip found in ${poolDir(pool.id)}. Convert one with: node tools/approved-clip.mjs <video> --out ${poolDir(pool.id)}/<name>` }
+  }
+  if (a === undefined) {
+    const clips = await listClips($)
+    const lines = CLIP_POOLS.map(p => `- ${p.icon} ${p.title}: ${poolIsOn(p.id) ? 'on' : 'off'}, ${plural(clips.filter(c => c.pool === p.id).length, 'clip')}. Plays when ${p.when}.`)
+    return { text: `Clip pools (the Approved clips are ${approvedSwitch ? 'on' : 'off'}):\n${lines.join('\n')}\nSwitch one: /muka clips <pool> on|off. Play one now: /muka clips play <pool>.` }
+  }
+  const pool = find(a)
+  if (!pool) return { text: `No pool called ${a}. Pools: ${names}.` }
+  if (b !== undefined && b !== 'on' && b !== 'off') return { text: `${pool.title} clips are ${poolIsOn(pool.id) ? 'on' : 'off'}. Use /muka clips ${pool.id} on or off.` }
+  const want = b === 'on' ? true : b === 'off' ? false : !poolIsOn(pool.id)
+  await setClipPool($, pool.id, want)
+  return { text: `${pool.title} clips ${want ? 'on' : 'off'}: they play when ${pool.when}.${want && !approvedSwitch ? ' The Approved clips switch is off, so nothing plays until /muka approved on.' : ''}` }
+}
+
 /** A new chat: the switch from the store, and nothing remembered from before. Called from Muka's session.start hook. */
 export const approvedSessionStart = async ($: EngineInterface): Promise<void> => {
   approvedSwitch = (await $.store.get('approvedVideo').catch(() => undefined)) !== false
+  poolSwitch.clear()
+  const saved = await $.store.get('clipPools').catch(() => undefined)
+  if (saved && typeof saved === 'object') for (const p of CLIP_POOLS) { const v = (saved as Record<string, unknown>)[p.id]; if (typeof v === 'boolean') poolSwitch.set(p.id, v) }
   approvedAsked.clear()
   approvedClip = undefined
   lastPicked.clear()
@@ -6823,23 +6906,24 @@ export const approvedSessionStart = async ($: EngineInterface): Promise<void> =>
  * you answered it: a random approved clip plays, or a denied one if you refused. Called from Muka's tool.call hook, with
  * the result as the engine (permission prompt included) returned it.
  */
-export const approvedAfterCall = ($: EngineInterface, agentId: string | undefined, tool: string, ran: unknown): void => {
+export const approvedAfterCall = ($: EngineInterface, agentId: string | undefined, tool: string, ran: unknown): boolean => {
   const key = askKey(agentId, tool)
   const n = approvedAsked.get(key) ?? 0
-  if (n === 0) return
+  if (n === 0) return false
   if (n === 1) approvedAsked.delete(key)
   else approvedAsked.set(key, n - 1)
   void playApproved($, false, wasRefused(ran) ? 'denied' : 'approved').catch(() => undefined)
+  return true
 }
 
 /** One clip in a pool, as the Clips view lists it. */
 export type ClipEntry = { pool: ClipPool; name: string; dir: string; seconds: number; hasSound: boolean }
 
-/** Every clip in both pools, from each folder's meta.json (the frames stay on disk). A folder with a broken meta.json is left out. */
+/** Every clip in every pool, from each folder's meta.json (the frames stay on disk). A folder with a broken meta.json is left out. */
 export const listClips = async ($: EngineInterface): Promise<ClipEntry[]> => {
   const out: ClipEntry[] = []
-  for (const pool of ['approved', 'denied'] as const) {
-    const base = pool === 'approved' ? APPROVED_DIR : DENIED_DIR
+  for (const { id: pool } of CLIP_POOLS) {
+    const base = poolDir(pool)
     for (const dir of await clipDirs($, pool)) {
       try {
         const meta = JSON.parse(String(await $.fs.read(`${$.plugin.root}/${dir}/meta.json`))) as unknown
@@ -6896,7 +6980,7 @@ const registerApproved = (on: Parameters<Register>[0]): void => {
     const body = c.frames[Math.min(s.frame, c.frames.length - 1)] ?? ''
     return (
       <Box flexDirection="column" gap={1}>
-        {Svg && e.surface !== 'terminal' ? <Svg source={frameSvg(body, width, height)} alt={c.pool === 'denied' ? 'Denied' : 'Approved'} width={width * 4} height={height * 4} /> : c.pool === 'denied' ? <Text bold color="red">⛔ DENIED</Text> : <Text bold color="green">✅ APPROVED</Text>}
+        {Svg && e.surface !== 'terminal' ? <Svg source={frameSvg(body, width, height)} alt={poolInfo(c.pool).title} width={width * 4} height={height * 4} /> : <Text bold color={BAD_POOLS.includes(c.pool) ? 'red' : 'green'}>{`${poolInfo(c.pool).icon} ${poolInfo(c.pool).title.toUpperCase()}`}</Text>}
         <Box flexDirection="row" gap={1}>
           <Button key="approved-mute" label={s.muted ? '🔈 Unmute (plays again)' : '🔇 Mute'} variant="secondary" onPress={() => toggleMute($)} />
           <Button key="approved-close" label="Close" variant="secondary" onPress={() => stopApproved($)} />
@@ -6912,7 +6996,7 @@ export const register: Register = on => {
     const started = await next(e)
     await $.command.register({
       name: 'muka',
-      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka decisions [folder], /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka approved on|off|play|denied, /muka webhook <https address>|test|off, /muka wakes on|off, /muka memory [on|off|clear|search <words>], /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
+      description: 'Muka: /muka (status), /muka on|off (panel), /muka smart on|off (rules), /muka rules, /muka rule <id> on|off, /muka modes, /muka mode <id> on|off (design, architecture, analysis), /muka decisions [folder], /muka all on|off, /muka setup [undo], /muka budget N|off, /muka guard on|off, /muka ping on|off, /muka approved on|off|play|denied, /muka clips [<pool> on|off|play], /muka webhook <https address>|test|off, /muka wakes on|off, /muka memory [on|off|clear|search <words>], /muka recap [yesterday], /muka cache [ttl N], /muka audit, /muka trim auto|on|off|<chars>, /muka caps [hard on|off], /muka depth <n|off>, /muka context, /muka handoff, /muka compact, /muka menu',
     })
     // On in every chat unless /savvy off turned it off; the delete guard is off
     // (it never asks) unless /savvy guard on turned it on.
@@ -6921,6 +7005,7 @@ export const register: Register = on => {
     isGuardOn = (await $.store.get('guard')) === true
     pingsOn = (await $.store.get('pings')) !== false
     await approvedSessionStart($).catch(() => undefined)
+    void playApproved($, false, 'start').catch(() => undefined)
     liveOn = (await $.store.get('live').catch(() => undefined)) !== false
     wakeGuardOn = (await $.store.get('wakeGuard').catch(() => undefined)) !== false
     webhookUrl = webhookOf(await $.store.get('webhook').catch(() => undefined)) ?? ''
@@ -7055,6 +7140,8 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     try {
       if (e.command === undefined && e.isMeta !== true) {
+        // A prompt you sent (not one Muka wrote itself): a Sent clip.
+        if (!isInjected(e.text)) void playApproved($, false, 'sent').catch(() => undefined)
         const extra = pendingPrompt.splice(0)
         // The models rule: the user keeps the work on this chat's model.
         if (!isInjected(e.text)) {
@@ -7434,7 +7521,10 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     // A permission prompt shown for this call and answered yes: the Approved clip.
     if (held === undefined) {
       try {
-        approvedAfterCall($, e.agentId, e.tool, ran)
+        const asked = approvedAfterCall($, e.agentId, e.tool, ran)
+        // No prompt was shown: Main's own test run that failed, or commit or push that went through, has a clip of its own.
+        const pool = !asked && e.agentId === undefined ? commandPool(e.tool, args.command, ran) : undefined
+        if (pool) void playApproved($, false, pool).catch(() => undefined)
       } catch {
         // Best effort.
       }
@@ -7638,6 +7728,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     }
     // The guard's own question plays nothing here: an allowed delete has its own clip.
     const isGuardQuestion = guardAsking > 0 && (e as unknown as { questions?: { header?: string }[] }).questions?.[0]?.header === GUARD_HEADER
+    // Asked and waiting for you: the Question pool (off unless switched on); your answer then plays an approved clip over it.
+    if (e.agentId === undefined && !isGuardQuestion) await playApproved($, false, 'question').catch(() => undefined)
     let ran: Awaited<ReturnType<typeof next>>
     try {
       ran = await next(e)
@@ -7836,6 +7928,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       const list = await read($, agents)
       const agent = list.find(a => a.id === e.agentId)
       await setStatusOf($, e.agentId, status, usage)
+      if (status === 'done') void playApproved($, false, 'helper').catch(() => undefined)
       // The session's spend by model family, kept past the prompt's reset.
       const f = family(e.usage?.model ?? agent?.model)
       const spent = estimateUsd(usage, e.usage?.model ?? agent?.model)
@@ -7857,6 +7950,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       // The recover rule: what the helper could not fix, said on a `Muka problem:` line of its report.
       if (agent && e.reason === 'answer') await raiseProblems($, agent.type, e.answer, false).catch(() => undefined)
     } else {
+      // Main finished its turn (not one you stopped): a Finished clip.
+      if (e.reason === 'answer') void playApproved($, false, 'finished').catch(() => undefined)
       const model = e.usage?.model
       const f = family(model)
       const spent = estimateUsd(usage, model)
@@ -8238,19 +8333,26 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     }
 
     if (current === 'clips') {
-      // Every clip in both pools, a button each to play it now; the switch only decides whether they play by themselves.
+      // Every pool: its switch, its clips (a button each to play it now), and a random one. The Approved clips switch above them all only decides whether clips play by themselves.
       const clips = await listClips($)
-      const section = (pool: ClipPool, title: string) => {
-        const mine = clips.filter(c => c.pool === pool)
+      const redraw = () => update($, tick, n => n + 1)
+      const section = (p: (typeof CLIP_POOLS)[number]) => {
+        const mine = clips.filter(c => c.pool === p.id)
+        const isOnNow = poolIsOn(p.id)
         return (
-          <Box key={`clips-${pool}`} flexDirection="column" gap={1}>
-            <Text bold>{`${title} (${mine.length})`}</Text>
+          <Box key={`clips-${p.id}`} flexDirection="column" gap={1}>
+            <Text bold>{`${p.icon} ${p.title} (${mine.length})`}</Text>
+            <Text dimColor>{`Plays when ${p.when}.`}</Text>
+            <Box flexDirection="row" flexWrap="wrap" gap={1}>
+              <Button key={`clips-switch-${p.id}`} label={`${p.title}: ${isOnNow ? 'on' : 'off'}`} variant={isOnNow ? 'primary' : 'secondary'} onPress={async () => { await setClipPool($, p.id, !isOnNow); await redraw() }} />
+              {mine.length > 0 ? <Button key={`clips-random-${p.id}`} label="🎲 Random" onPress={async () => { await playApproved($, true, p.id) }} /> : <Text> </Text>}
+            </Box>
             {mine.length === 0 ? (
-              <Text dimColor>{`None yet. Convert a video: node tools/approved-clip.mjs <video> --out ${pool === 'approved' ? APPROVED_DIR : DENIED_DIR}/<name>`}</Text>
+              <Text dimColor>{`None yet. Convert a video: node tools/approved-clip.mjs <video> --out ${poolDir(p.id)}/<name>`}</Text>
             ) : (
               <Box flexDirection="row" flexWrap="wrap" gap={1}>
                 {mine.map(c => (
-                  <Button key={`clip-${pool}-${c.name}`} label={`▶ ${c.name} · ${c.seconds.toFixed(1)} s${c.hasSound ? '' : ' · silent'}`} variant="secondary" onPress={async () => { await playNamedClip($, c.pool, c.dir) }} />
+                  <Button key={`clip-${p.id}-${c.name}`} label={`▶ ${c.name} · ${c.seconds.toFixed(1)} s${c.hasSound ? '' : ' · silent'}`} variant="secondary" onPress={async () => { await playNamedClip($, c.pool, c.dir) }} />
                 ))}
               </Box>
             )}
@@ -8259,14 +8361,9 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       }
       return page([
         <Button key="clips-back" label="← Menu" onPress={() => goTo('menu')} />,
-        <Text dimColor>{`Press a clip to play it now. The Approved clip switch (${approvedIsOn() ? 'on' : 'off'}) only decides whether clips play by themselves.`}</Text>,
-        section('approved', '✅ Approved'),
-        section('denied', '⛔ Denied'),
-        <Box key="clips-actions" flexDirection="row" flexWrap="wrap" gap={1}>
-          {clips.some(c => c.pool === 'approved') ? <Button key="clips-random-approved" label="🎲 Random approved" onPress={async () => { await playApproved($, true, 'approved') }} /> : <Text> </Text>}
-          {clips.some(c => c.pool === 'denied') ? <Button key="clips-random-denied" label="🎲 Random denied" onPress={async () => { await playApproved($, true, 'denied') }} /> : <Text> </Text>}
-          <Button key="clips-stop" label="⏹ Stop" onPress={() => stopApproved($)} />
-        </Box>,
+        <Text dimColor>{`Press a clip to play it now. The Approved clip switch (${approvedIsOn() ? 'on' : 'off'}) turns every pool off at once; each pool has a switch of its own.`}</Text>,
+        ...CLIP_POOLS.map(section),
+        <Button key="clips-stop" label="⏹ Stop" onPress={() => stopApproved($)} />,
       ])
     }
 
