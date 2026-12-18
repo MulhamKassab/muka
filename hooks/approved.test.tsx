@@ -347,3 +347,61 @@ test('an interrupted permission prompt plays a denied clip', async ($, on) => {
   await clock.advance(0)
   expect(seen.played).toEqual(['media/denied/nope/sound-000.wav'])
 })
+
+// ---------------------------------------------------------------------------
+// The Clips view: the Menu's 🎞 Clips button lists every clip and plays the one pressed.
+
+const MAIN = { plugin: 'muka', component: 'Pane', requestId: 'muka', props: { title: 'Muka', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} } } as const
+const mountMain = async ($: Engine) => {
+  const ui = await $.ui.mount({ ...MAIN, surface: 'desktop' } as never)
+  await ui.press({ key: 'tab-menu' })
+  return ui
+}
+
+test('the Menu has a Clips button that opens a list of every approved and denied clip, and back', async ($, on) => {
+  engine(on, { approved: ['alpha', 'beta'], denied: ['nope'] })
+  await start($)
+  const ui = await mountMain($)
+  await ui.press({ key: 'menu-view-clips' })
+  expect(await ui.find({ type: 'Text', text: '✅ Approved (2)' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '⛔ Denied (1)' })).toBeDefined()
+  expect((await ui.find({ key: 'clip-approved-alpha' }))?.props.label).toBe('▶ alpha · 12.0 s')
+  expect(await ui.find({ key: 'clip-approved-beta' })).toBeDefined()
+  expect(await ui.find({ key: 'clip-denied-nope' })).toBeDefined()
+  await ui.press({ key: 'clips-back' })
+  expect(await ui.find({ key: 'menu-view-clips' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('pressing a clip plays that clip, even with the Approved clips switched off', async ($, on) => {
+  const { seen, clock } = engine(on, { approved: ['alpha', 'beta'], denied: ['nope'] })
+  await start($)
+  await $.command.run({ command: 'muka', args: 'approved off' } as never)
+  const ui = await mountMain($)
+  await ui.press({ key: 'menu-view-clips' })
+  await ui.press({ key: 'clip-approved-beta' })
+  await clock.advance(0)
+  expect(seen.opened).toEqual([APPROVED_PANE])
+  expect(seen.played).toEqual(['media/approved/beta/sound-000.wav'])
+  await ui.press({ key: 'clip-denied-nope' })
+  await clock.advance(0)
+  expect(seen.played).toEqual(['media/approved/beta/sound-000.wav', 'media/denied/nope/sound-000.wav'])
+  // Stop ends the clip and closes its panel.
+  await ui.press({ key: 'clips-stop' })
+  expect(seen.closed).toContain(APPROVED_PANE)
+  await ui.unmount()
+})
+
+test('the random buttons play from their pool, and an empty pool shows how to add a clip instead', async ($, on) => {
+  const { seen, clock } = engine(on, { approved: ['alpha'], denied: [] })
+  await start($)
+  const ui = await mountMain($)
+  await ui.press({ key: 'menu-view-clips' })
+  expect(await ui.find({ type: 'Text', text: '⛔ Denied (0)' })).toBeDefined()
+  expect(await ui.find({ key: 'clips-random-denied' })).toBeUndefined()
+  expect(String((await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n'))).toContain('--out media/denied/<name>')
+  await ui.press({ key: 'clips-random-approved' })
+  await clock.advance(0)
+  expect(seen.played).toEqual(['media/approved/alpha/sound-000.wav'])
+  await ui.unmount()
+})

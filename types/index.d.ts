@@ -207,7 +207,7 @@ export type SteerNote = {
   from?: 'muka'
 }
 
-export type SavvyView = 'flow' | 'menu' | 'steer' | 'activity' | 'cost' | 'context' | 'radius' | 'notes' | 'reflect' | 'report' | 'rules'
+export type SavvyView = 'flow' | 'menu' | 'steer' | 'activity' | 'cost' | 'context' | 'radius' | 'notes' | 'reflect' | 'report' | 'rules' | 'clips'
 
 /** The stats recap of the main agent's last finished turn. */
 export type Recap = {
