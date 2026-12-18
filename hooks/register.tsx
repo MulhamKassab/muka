@@ -6832,6 +6832,36 @@ export const approvedAfterCall = ($: EngineInterface, agentId: string | undefine
   void playApproved($, false, wasRefused(ran) ? 'denied' : 'approved').catch(() => undefined)
 }
 
+/** One clip in a pool, as the Clips view lists it. */
+export type ClipEntry = { pool: ClipPool; name: string; dir: string; seconds: number; hasSound: boolean }
+
+/** Every clip in both pools, from each folder's meta.json (the frames stay on disk). A folder with a broken meta.json is left out. */
+export const listClips = async ($: EngineInterface): Promise<ClipEntry[]> => {
+  const out: ClipEntry[] = []
+  for (const pool of ['approved', 'denied'] as const) {
+    const base = pool === 'approved' ? APPROVED_DIR : DENIED_DIR
+    for (const dir of await clipDirs($, pool)) {
+      try {
+        const meta = JSON.parse(String(await $.fs.read(`${$.plugin.root}/${dir}/meta.json`))) as unknown
+        if (!isClipMeta(meta)) continue
+        out.push({ pool, name: dir === base ? '(loose clip)' : dir.slice(base.length + 1), dir, seconds: meta.frames / meta.fps, hasSound: (meta.sounds ?? []).length > 0 })
+      } catch {
+        // A folder that cannot be read is not listed.
+      }
+    }
+  }
+  return out
+}
+
+/** Plays one clip folder now (the Clips view's button), whether or not the switch is on. Resolves false when it cannot be read. */
+export const playNamedClip = async ($: EngineInterface, pool: ClipPool, dir: string): Promise<boolean> => {
+  const c = approvedClip?.dir === dir ? approvedClip : await readClip($, dir, pool)
+  if (!c) return false
+  lastPicked.set(pool, dir)
+  await playClip($, c)
+  return true
+}
+
 /** The person closed the Approved panel: the clip stops. Called from Muka's ui.close hook. */
 export const approvedClosed = async ($: EngineInterface, id: string): Promise<void> => {
   if (id === APPROVED_PANE) await stopApproved($, false).catch(() => undefined)
@@ -8083,7 +8113,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         ))}
       </Box>
     )
-    const viewName = <Text bold>{VIEW_ICONS.find(t => t.view === current)?.label ?? (current === 'report' ? 'Report' : '')}</Text>
+    const viewName = <Text bold>{VIEW_ICONS.find(t => t.view === current)?.label ?? (current === 'report' ? 'Report' : current === 'clips' ? 'Clips' : '')}</Text>
 
     // The desktop app: the icon row on top, then the Helm card, then the view.
     const isDesk = isRich
@@ -8207,6 +8237,39 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       return page([<Text bold>Context: what filled Main's context</Text>, ...contextText(info, ctxSeen).split('\n').map(l => <Text>{l}</Text>)])
     }
 
+    if (current === 'clips') {
+      // Every clip in both pools, a button each to play it now; the switch only decides whether they play by themselves.
+      const clips = await listClips($)
+      const section = (pool: ClipPool, title: string) => {
+        const mine = clips.filter(c => c.pool === pool)
+        return (
+          <Box key={`clips-${pool}`} flexDirection="column" gap={1}>
+            <Text bold>{`${title} (${mine.length})`}</Text>
+            {mine.length === 0 ? (
+              <Text dimColor>{`None yet. Convert a video: node tools/approved-clip.mjs <video> --out ${pool === 'approved' ? APPROVED_DIR : DENIED_DIR}/<name>`}</Text>
+            ) : (
+              <Box flexDirection="row" flexWrap="wrap" gap={1}>
+                {mine.map(c => (
+                  <Button key={`clip-${pool}-${c.name}`} label={`▶ ${c.name} · ${c.seconds.toFixed(1)} s${c.hasSound ? '' : ' · silent'}`} variant="secondary" onPress={async () => { await playNamedClip($, c.pool, c.dir) }} />
+                ))}
+              </Box>
+            )}
+          </Box>
+        )
+      }
+      return page([
+        <Button key="clips-back" label="← Menu" onPress={() => goTo('menu')} />,
+        <Text dimColor>{`Press a clip to play it now. The Approved clip switch (${approvedIsOn() ? 'on' : 'off'}) only decides whether clips play by themselves.`}</Text>,
+        section('approved', '✅ Approved'),
+        section('denied', '⛔ Denied'),
+        <Box key="clips-actions" flexDirection="row" flexWrap="wrap" gap={1}>
+          {clips.some(c => c.pool === 'approved') ? <Button key="clips-random-approved" label="🎲 Random approved" onPress={async () => { await playApproved($, true, 'approved') }} /> : <Text> </Text>}
+          {clips.some(c => c.pool === 'denied') ? <Button key="clips-random-denied" label="🎲 Random denied" onPress={async () => { await playApproved($, true, 'denied') }} /> : <Text> </Text>}
+          <Button key="clips-stop" label="⏹ Stop" onPress={() => stopApproved($)} />
+        </Box>,
+      ])
+    }
+
     if (current === 'menu') {
       // A button for every command. Switches show their state (primary: on); info buttons print into the result area below.
       const redraw = () => update($, tick, n => n + 1)
@@ -8268,6 +8331,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           switchBtn('guard', '🗑 Delete guard', isGuardOn, cmd(`guard ${isGuardOn ? 'off' : 'on'}`)),
           switchBtn('pings', '🔔 Pings', pingsOn, cmd(`ping ${pingsOn ? 'off' : 'on'}`)),
           switchBtn('approved', '✅ Approved clip', approvedIsOn(), cmd(`approved ${approvedIsOn() ? 'off' : 'on'}`)),
+          go('view-clips', '🎞 Clips', 'clips'),
           switchBtn('wakes', '💤 Wake guard', wakeGuardOn, cmd(`wakes ${wakeGuardOn ? 'off' : 'on'}`)),
           switchBtn('memory', '🗂 Task memory', memoryOn, cmd(`memory ${memoryOn ? 'off' : 'on'}`)),
           switchBtn('motion', '✨ Motion', motionOn, () => setMotion($, !motionOn)),
