@@ -87,7 +87,7 @@ test('the new rule texts say what the rule controller asks', () => {
   expect(text('models')).toContain('`opus`/`high` only for an L review or a bug that survived two fixes')
   expect(text('models')).toContain('`sonnet`/`medium` building')
   expect(text('models')).toContain('`haiku`/`low` reading')
-  expect(text('context')).toMatch(/50% full, finish the piece in hand and run \/compact \(tell the user\)/)
+  expect(text('context')).toMatch(/Compaction is upkeep, not a reason to stop[\s\S]*You cannot type \/compact/)
   expect(text('context')).toMatch(/fresh chat \(\/clear\)/)
   expect(text('recover')).toMatch(/two failed fixes of the same problem, stop patching: go back to the last good state \(git restore \/ rewind\)/)
   // The rules Muka checks say how.
@@ -113,7 +113,7 @@ test('the context rule: once at 50% with the /compact wording, the 70% nudge kep
   expect(contextNudgeAt(st, 45)).toBeUndefined()
   const early = contextNudgeAt(st, 52)!
   expect(early.stage).toBe(50)
-  expect(early.text).toMatch(/52% full\. Finish the piece in hand, then run \/compact/)
+  expect(early.text).toMatch(/52% full\. Finish the piece in hand, bring PLAN\.md up to date/)
   expect(contextNudgeAt(st, 58)).toBeUndefined()
   expect(contextNudgeAt(st, 71)!.stage).toBe(70)
   // Rule off: only the 70% nudge.
@@ -282,7 +282,7 @@ test('context: at 50% Main hears the /compact note on its next result; off, it w
   engine(on)
   await start($)
   await $.session.measure({ context: { tokens: 100_000, window: 200_000, percent: 52 }, rateLimits: [], changed: ['context'] } as never)
-  expect(ctxOf(await $.tool.call({ tool: 'Read', file_path: 'C:\\work\\a.ts' } as never)).some(c => /52% full\. Finish the piece in hand, then run \/compact/.test(c))).toBe(true)
+  expect(ctxOf(await $.tool.call({ tool: 'Read', file_path: 'C:\\work\\a.ts' } as never)).some(c => /52% full\. Finish the piece in hand, bring PLAN\.md up to date/.test(c))).toBe(true)
   expect((await muka($, 'rules')).text).toMatch(/context: Context · checked: 1/)
   // Compacted, the rule off: nothing at 55%.
   await muka($, 'rule context off')

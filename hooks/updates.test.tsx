@@ -44,7 +44,7 @@ test('the rule texts: reasons instead of capitals, the problem line and the head
   expect(text('size')).toContain('Muka sets the helper cap from it')
   expect(text('verify')).toContain('Fix a failing test in the code, not in the test, which would hide the bug')
   expect(text('verify')).toContain('pins behaviour you were asked to change, is changed openly')
-  expect(text('context')).toContain('it is upkeep, not a reason to stop')
+  expect(text('context')).toContain('is upkeep, not a reason to stop')
   expect(text('recover')).toContain('say it in one line starting `Muka problem:`')
   expect(text('updates')).toContain('each update is one line')
   expect(text('updates')).toContain('Do not paste or retell what helpers said')

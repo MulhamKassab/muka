@@ -124,11 +124,11 @@ export const RULES: Rule[] = [
     id: 'context',
     title: 'Context',
     when: 'always',
-    check: 'At 50% full Main is told to finish the piece in hand and run /compact.',
+    check: 'At 50% full Main is told to finish the piece in hand, bring PLAN.md up to date and tell the user it is a clean point to compact; after a compaction it is told where the plan is and which helpers are still running.',
     text: [
       '## Context',
       '',
-      'A long context makes every step cost more: send big reading to a helper so only its conclusion comes back, and start an unrelated task in a fresh chat (/clear). At about 50% full, finish the piece in hand and run /compact (tell the user), then carry on: it is upkeep, not a reason to stop.',
+      'A long context makes every step cost more: send big reading to a helper so only its conclusion comes back, and start an unrelated task in a fresh chat (/clear). Compaction is upkeep, not a reason to stop: keep PLAN.md current so nothing is lost in one, and carry on after it. You cannot type /compact: when Muka says the context is filling, finish the piece in hand and tell the user in one line that it is a clean point for it.',
     ].join('\n'),
   },
   {
@@ -139,7 +139,7 @@ export const RULES: Rule[] = [
     text: [
       '## Recover',
       '',
-      'After two failed fixes of the same problem, stop patching: go back to the last good state (git restore / rewind) and try a different approach. What you cannot fix (a missing file, a failing credential or tool, a brief that contradicts the code), do not work around silently: say it in one line starting `Muka problem:` in your final message or report, and Muka raises it in Alerts.',
+      'After two failed fixes of the same problem, stop patching: go back to the last good state (git restore / rewind) and try a different approach. What you cannot fix (a missing file, a failing credential or tool, a brief that contradicts the code): say it in one line starting `Muka problem:` in your final message or report, and Muka raises it in Alerts.',
     ].join('\n'),
   },
   {
@@ -160,14 +160,14 @@ export const RULES: Rule[] = [
     text: [
       '## Updates while working',
       '',
-      'The user follows from a small panel and wants headlines. While you work, each update is one line: what you are starting, or what you found. Do not paste or retell what helpers said to you or to each other. The detail goes in the final message, result first.',
+      'The user follows from a small panel and wants headlines. While you work, each update is one line: what you are starting, or what you found. Do not paste or retell what helpers said. The detail goes in the final message, result first.',
     ].join('\n'),
   },
 ]
 
 /** What every chat gets in place of the large-task steps, which join only a prompt that looks large. */
 export const LARGE_SUMMARY =
-  '## Large tasks\n\nFor an L task: map unfamiliar code with `Explore`, write PLAN.md (phases, pieces with Goal / May touch / Must not touch / Done when / Test command, shared interfaces), one `builder` per independent piece (at most 3 per wave, 6 in all), fit and test it yourself, then one `reviewer`. Muka adds the full rule to a large prompt.'
+  '## Large tasks\n\nFor an L task: map unfamiliar code with `Explore`, write PLAN.md, build piece by piece yourself (a `builder` only for a piece that can run beside you; at most 3 per wave, 6 in all), then one `reviewer`. Muka adds the rest.'
 
 const ruleIsOn = (off: readonly string[], id: string): boolean => !off.includes(id)
 
@@ -4614,7 +4614,7 @@ export const handoffNote = (root?: string): string => {
 
 /** The note that asks Main to compact now. */
 export const compactNote = (percent: number | undefined): string =>
-  `Muka: ${percent !== undefined ? `the context is ${Math.round(percent)}% full and a` : 'a'} plan step just finished, a clean place to compact. Run /compact now (tell the user you are doing so), then carry on with the next step.`
+  `Muka: ${percent !== undefined ? `the context is ${Math.round(percent)}% full and a` : 'a'} plan step just finished. Bring PLAN.md up to date, tell the user in one line that this is a clean point for /compact, and carry on with the next step.`
 
 /** Main's conversation so far: turn time and steps, and when the hints last went. */
 const convo = { turnMs: 0, steps: 0, handoffHinted: false, compactHintAt: -Infinity }
@@ -5783,7 +5783,7 @@ export const contextNudgeAt = (
   }
   if ((opts.early ?? true) && percent >= 50 && !st.ctxEarly) {
     st.ctxEarly = true
-    return { stage: 50, text: `Muka: the context is ${pct}% full. Finish the piece in hand, then run /compact (tell the user you are doing so) and carry on: compacting is upkeep, not a reason to stop. Start an unrelated task in a fresh chat (/clear), and send big reading to a helper so only its conclusion comes back.` }
+    return { stage: 50, text: `Muka: the context is ${pct}% full. Finish the piece in hand, bring PLAN.md up to date, tell the user in one line that this is a clean point for /compact, and carry on: compaction is upkeep, not a reason to stop. Start an unrelated task in a fresh chat (/clear), and send big reading to a helper so only its conclusion comes back.` }
   }
   return undefined
 }
@@ -5951,7 +5951,7 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
     `- Output trimming: ${trimSentence(trimMode, trimLimit)} (/muka trim auto, /muka trim on, /muka trim off, /muka trim <chars>)`,
     `- Helper caps: ${capsHard ? 'hard (refused)' : 'soft (noted)'}; ${maxDepth === 0 ? 'no depth limit' : `depth ${maxDepth}`} (/muka caps, /muka caps hard on|off, /muka depth <n|off>)`,
     '- Context: /muka context (what filled Main\'s context: rules and notes, tool results by kind)',
-    '- Handoff: /muka handoff (Main writes .claude/handoff.md for a fresh chat); /muka compact (hint Main to /compact now)',
+    '- Handoff: /muka handoff (Main writes .claude/handoff.md for a fresh chat); /muka compact (Main brings PLAN.md up to date and says it is a clean point to /compact)',
     '- Menu: /muka menu opens the ☰ tab, a button for every command',
     '- Phone: /muka phone (which screens are attached, and opens the pane for the phone)',
     '- Phone app: /muka live on|off (status file for the Muka Phone web app)',
@@ -6565,7 +6565,7 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
   }
   if (words[0] === 'compact') {
     await sendToMany($, compactNote((await read($, main)).ctxPercent), { main: true, helpers: false })
-    return { text: 'Muka compact hint: Main is asked to run /compact at its next step.' }
+    return { text: 'Muka compact hint: at its next step Main is asked to bring PLAN.md up to date and tell you it is a clean point for /compact.' }
   }
   if (words[0] === 'phone') {
     let opened: { isPlaced: boolean; reason?: string } | undefined
@@ -7781,7 +7781,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
               if (compactDue(before, plan, pct, at, convo.compactHintAt)) {
                 convo.compactHintAt = at
                 wasteState.pendingMain.push(compactNote(pct))
-                await addNotice($, 'waste', 'Main', `plan step done at ${Math.round(pct ?? 0)}% context: told to /compact`)
+                await addNotice($, 'waste', 'Main', `plan step done at ${Math.round(pct ?? 0)}% context: told it is a clean point to compact`)
               }
             }
             await refreshStatus($)
@@ -8224,7 +8224,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       const nudge = contextNudgeAt(wasteState, ctx.percent, { early, late: nudgesOn })
       if (nudge) {
         wasteState.pendingMain.push(nudge.text)
-        if (nudge.stage === 50) await ruleHit($, 'context', 'Main', `context ${Math.round(ctx.percent ?? 0)}% full: told to finish the piece and /compact`)
+        if (nudge.stage === 50) await ruleHit($, 'context', 'Main', `context ${Math.round(ctx.percent ?? 0)}% full: told to finish the piece and bring PLAN.md up to date`)
         else await addNotice($, 'waste', 'Main', `context ${Math.round(ctx.percent ?? 0)}% full`).catch(() => undefined)
       }
     }

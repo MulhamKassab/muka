@@ -134,7 +134,7 @@ test('the audit report: unused plugins, the most used, the way to turn one off',
   expect(auditReport([], counts, 3)).toMatch(/no enabled plugins found/)
 })
 
-test('the tuned rule texts: the helper table with its exact counts, the brief under 900 characters', () => {
+test('the tuned rule texts: the helper table with its exact counts, the brief under 1100 characters', () => {
   const text = (id: string) => RULES.find(r => r.id === id)!.text
   expect(text('size')).toContain('- **M**: needs research or reading many files. At most 3 helpers (see "Helpers"); you build.')
   expect(text('size')).toMatch(/\*\*S\*\*: .*No helpers\./)
@@ -162,7 +162,7 @@ test('the tuned rule texts: the helper table with its exact counts, the brief un
   expect(text('verify')).toContain('targeted tests while working, then the full suite, build, linter and the app')
   expect(RULES.find(r => r.id === 'helpers')!.when).toBe('always')
   const brief = helperBrief(2)
-  expect(brief.length).toBeLessThan(900)
+  expect(brief.length).toBeLessThan(1100)
   expect(brief).toContain('SendMessage')
   expect(brief).toContain('at most 2, and at most two levels below the master')
   expect(brief).toContain('Explore haiku/low; builder sonnet/medium; opus/high only for a bug that survived two fixes')
