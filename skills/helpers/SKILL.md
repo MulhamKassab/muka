@@ -5,7 +5,7 @@ description: Load before starting any sub-agent or helper (any Agent tool call).
 
 # Helpers: which, when, how many
 
-Helpers cost about 4x the tokens of doing the work yourself, because each one reads what it needs again. One pays for independent pieces that run at once, or for big reading you need only the conclusion of; start one only where this list says.
+A helper starts cold and reads what it needs again, so it costs several times what doing the work yourself does; it pays only for independent pieces that run at once, or big reading you need only the conclusion of. Start one only where this list says.
 
 ## Which helper
 

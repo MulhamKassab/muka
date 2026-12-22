@@ -85,7 +85,7 @@ export const RULES: Rule[] = [
     text: [
       '## Helpers: which, when, how many',
       '',
-      'Helpers cost about 4x the tokens of doing the work yourself, so they pay only for independent pieces that run at once, or big reading you need only the conclusion of. Muka holds the totals: S 0 helpers, M at most 3, L at most 6, in waves of at most 3. Load the muka:helpers skill before starting a helper. Follow Muka notes without replying.',
+      'A helper starts cold and reads what it needs again, so it costs several times what doing the work yourself does; it pays only for independent pieces that run at once, or big reading you need only the conclusion of. Muka holds the totals: S 0 helpers, M at most 3, L at most 6, in waves of at most 3. Load the muka:helpers skill before starting a helper. Follow Muka notes without replying.',
     ].join('\n'),
   },
   {
@@ -167,7 +167,7 @@ export const RULES: Rule[] = [
 
 /** What every chat gets in place of the large-task steps, which join only a prompt that looks large. */
 export const LARGE_SUMMARY =
-  '## Large tasks\n\nFor an L task: map unfamiliar code with `Explore`, write PLAN.md, build piece by piece yourself (a `builder` only for a piece that can run beside you; at most 3 per wave, 6 in all), then one `reviewer`. Muka adds the rest.'
+  '## Large tasks\n\nFor an L task: write PLAN.md, build piece by piece yourself (a `builder` only for a piece that can run beside you; at most 3 per wave, 6 in all), then one `reviewer`. Muka adds the rest.'
 
 const ruleIsOn = (off: readonly string[], id: string): boolean => !off.includes(id)
 

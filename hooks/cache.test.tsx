@@ -144,9 +144,9 @@ test('the tuned rule texts: the helper table with its exact counts, the brief un
   expect(RULES.find(r => r.id === 'helpers')!.title).toBe('Helpers: which, when, how many')
   // The core keeps the hard numbers and points at the skill; the full table lives in the muka:helpers skill.
   for (const line of [
-    'Helpers cost about 4x the tokens of doing the work yourself',
+    'A helper starts cold and reads what it needs again, so it costs several times what doing the work yourself does',
     'S 0 helpers, M at most 3, L at most 6, in waves of at most 3',
-    'so they pay only for independent pieces that run at once, or big reading you need only the conclusion of',
+    'it pays only for independent pieces that run at once, or big reading you need only the conclusion of',
         'Load the muka:helpers skill before starting a helper.',
   ]) expect(helpers).toContain(line)
   expect(text('models')).toContain("Name `model` and `effort` on every Agent call (the user's explicit instruction")
