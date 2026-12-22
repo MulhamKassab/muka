@@ -372,6 +372,7 @@ const steer = atom({ plugin: 'muka', key: 'steer' } as const, [] as SteerNote[],
 const steerTo = atom({ plugin: 'muka', key: 'steerTo' } as const, 'main', { shape: 'steer-to-1' })
 const menuResult = atom({ plugin: 'muka', key: 'menuResult' } as const, '', { shape: 'menu-result-1' })
 const menuConfirm = atom({ plugin: 'muka', key: 'menuConfirm' } as const, { key: '', at: 0 }, { shape: 'menu-confirm-1' })
+const menuUpdate = atom({ plugin: 'muka', key: 'menuUpdate' } as const, '', { shape: 'menu-update-1' })
 
 // Whether Savvy mode (the panel) is on, and whether the delete guard is on.
 // Kept in $.store so they carry across sessions; re-read at each session.start
@@ -5863,9 +5864,11 @@ const setMotion = async ($: EngineInterface, want: boolean): Promise<void> => {
 const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
   // Setup's installed files, checked now: a stale one gets its own line.
   const stale = await checkSetup($).catch(() => [] as string[])
+  const version = await installedVersion($)
   return {
   text: [
     'Muka',
+    `- Version: ${version} (/muka version, /muka update)`,
     `- Panel: ${isOn ? 'on' : 'off'} (/muka on, /muka off)`,
     `- Smart rules: ${isSmart ? 'on' : 'off'} (/muka smart, /muka smart off)`,
     `- Rules switched on: ${RULES.length - rulesOff.length} of ${RULES.length} (/muka rules, /muka rule <id> on|off)`,
@@ -6522,6 +6525,8 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
     return { text: `${want ? 'Muka on: the panel and the smart rules.' : 'Muka off: the panel and the smart rules.'} ${smart.text}` }
   }
   if (words[0] === 'setup') return words[1] === 'undo' ? undoSetup($) : runSetup($)
+  if (words[0] === 'version') return versionText($)
+  if (words[0] === 'update') return updateCommand($, words[1])
   if (words[0] === undefined || words[0] === 'status') return mukaStatus($)
   const arg = words[0]
   const wantOn = arg === 'on' ? true : arg === 'off' ? false : !isOn
@@ -6566,6 +6571,359 @@ const checkBudget = async ($: EngineInterface): Promise<void> => {
   await addNotice($, 'cost', 'Muka', `Budget ${next}%: ${usd(b.spent)} of ${usd(b.budget)}. Told ${plural(targets.length, 'agent')} to ${next === 100 ? 'stop starting helpers and report' : 'start wrapping up'}.`)
 }
 
+
+// ---------------------------------------------------------------------------
+// Versions and updates (/muka version, /muka update, the Menu's Updates group).
+// The new code comes from Muka's repository by git, into a bare git folder kept
+// outside the plugin, and is checked out over the installed copy. Nothing checks
+// on its own: the network is used only when you ask. The sign-in is git's: a
+// credential helper asks the GitHub CLI, and no token passes through Muka.
+// (docs/decisions/0006)
+
+/** Where updates come from. A constant on purpose: what it fetches runs in every chat. */
+export const UPDATE_URL = 'https://github.com/MulhamKassab/muka'
+export const UPDATE_BRANCH = 'main'
+const UPDATE_REF = 'refs/muka/installed'
+const UPDATE_LAST = 'muka-update-last.json'
+const FETCH_MS = 60_000
+const GIT_MS = 30_000
+
+/** The version a plugin.json says, when it says a dotted number. */
+export const versionFrom = (json: string): string | undefined => {
+  try {
+    const v = (JSON.parse(json) as { version?: unknown }).version
+    return typeof v === 'string' && /^\d+(\.\d+)*$/.test(v) ? v : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Above 0 when `a` is newer than `b`, below 0 when older. A missing part counts as 0. */
+export const compareVersions = (a: string, b: string): number => {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0)
+    if (d !== 0) return Math.sign(d)
+  }
+  return 0
+}
+
+export type InstallKind = 'folder' | 'clone' | 'cache'
+
+/** How Muka is installed: a copy Claude Code manages, a git clone, or a plain folder (the one Muka may write). */
+export const installKind = (root: string, hasGit: boolean): InstallKind =>
+  root.replace(/\\/g, '/').includes('/plugins/cache/') ? 'cache' : hasGit ? 'clone' : 'folder'
+
+/** The GitHub owner of an address, only when it is safe to put in a shell line. */
+export const ownerOf = (url: string): string | undefined =>
+  /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]+$/.exec(url)?.[1]
+
+/** git's credential helper: it asks the GitHub CLI for the owner's token and hands it to git, never to Muka. */
+export const credentialHelper = (owner: string): string => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner)) throw new Error('the repository owner is not a safe name')
+  return `!f() { test "$1" = get || exit 0; t=$(gh auth token --user ${owner} 2>/dev/null || gh auth token 2>/dev/null); test -n "$t" || exit 0; echo username=${owner}; echo "password=$t"; }; f`
+}
+
+/** A git command line on the update's own git folder, over `workTree` when given, signed in by `helper` when given. */
+export const gitArgv = (o: { gitDir: string; workTree?: string; helper?: string }, ...args: string[]): string[] => [
+  'git',
+  // The empty helper first: it drops the helpers git already had, so no other account is tried.
+  ...(o.helper ? ['-c', 'credential.helper=', '-c', `credential.helper=${o.helper}`] : []),
+  '--git-dir',
+  o.gitDir,
+  ...(o.workTree ? ['--work-tree', o.workTree] : []),
+  ...args,
+]
+
+/** A path git named that stays inside the plugin folder. */
+export const safePath = (p: string): boolean =>
+  p !== '' && !/^([\\/]|[A-Za-z]:)/.test(p) && !p.split(/[\\/]/).includes('..')
+
+const checkedPath = (p: string): string => {
+  if (!safePath(p)) throw new Error(`git named a file outside the plugin folder (${clip(p, 80)}), so nothing was changed`)
+  return p
+}
+
+export type FileDiff = { status: string; path: string }
+
+/** `diff-files --name-status -z`: status, NUL, path, NUL. M differs, D is missing here. */
+export const parseDiff = (z: string): FileDiff[] => {
+  const parts = z.split('\0')
+  const out: FileDiff[] = []
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ status: parts[i]!.trim().slice(0, 1), path: checkedPath(parts[i + 1]!) })
+  return out
+}
+
+/** The changelog's lines for the versions above `version`, newest first, at most `max`. */
+export const changelogSince = (changelog: string, version: string, max = 12): string[] => {
+  const out: string[] = []
+  let isAbove = false
+  for (const line of changelog.split(/\r?\n/)) {
+    const head = /^## +(\d+(?:\.\d+)*)/.exec(line)
+    if (head) isAbove = compareVersions(head[1]!, version) > 0
+    if (isAbove && line.trim() !== '') out.push(line.trimEnd())
+  }
+  return out.slice(0, max)
+}
+
+type UpdateDirs = { home: string; root: string; gitDir: string }
+type UpdateFound = UpdateDirs & {
+  kind: InstallKind
+  sha: string
+  installed: string
+  remote: string
+  /** Files that differ here (M) or are missing here (D). */
+  diffs: FileDiff[]
+  /** Files the repository deleted since the last update, still here. */
+  gone: string[]
+  changes: string[]
+}
+type UpdateRecord = {
+  at: number
+  root: string
+  backup: string
+  from: string
+  to: string
+  previousRef?: string
+  replaced: string[]
+  added: string[]
+  removed: string[]
+  undoneAt?: number
+}
+
+let isUpdating = false
+/** The version this running copy loaded with, read once. */
+let runningVersion: string | undefined
+
+const installedVersion = async ($: EngineInterface): Promise<string> => {
+  try {
+    return versionFrom(String(await $.fs.read(`${$.plugin.root.replace(/\\/g, '/')}/.claude-plugin/plugin.json`))) ?? 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
+
+const shownVersion = async ($: EngineInterface): Promise<string> => {
+  if (runningVersion === undefined) {
+    const v = await installedVersion($)
+    if (v === 'unknown') return v
+    runningVersion = v
+  }
+  return runningVersion
+}
+
+/** Runs one git command; `ok` false leaves the exit code to the caller. Run from your home folder, so nothing in a project decides what runs. */
+const git = async ($: EngineInterface, d: UpdateDirs, argv: string[], opts: { timeoutMs?: number; mayFail?: boolean; index?: string } = {}) => {
+  const r = await $.process.run(argv, {
+    cwd: d.home,
+    env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', NoDefaultCurrentDirectoryInExePath: '1', ...(opts.index ? { GIT_INDEX_FILE: opts.index } : {}) },
+    timeoutMs: opts.timeoutMs ?? GIT_MS,
+  })
+  if (r.exitCode !== 0 && !opts.mayFail) {
+    const why = r.stderr.trim().split(/\r?\n/).slice(0, 3).join(' ')
+    const verb = argv.find(a => /^(init|fetch|rev-parse|read-tree|update-index|diff-files|diff|show|checkout-index|update-ref|add|rm)$/.test(a)) ?? 'command'
+    throw new Error(`git ${verb} failed: ${clip(why || `exit code ${r.exitCode}`, 300)}`)
+  }
+  return r
+}
+
+/**
+ * A git command for a backup, a restore or a removal: on an index of its own, byte for byte, with every
+ * path taken as written. The engine copies and removes no files itself, so git does both.
+ */
+const fileGit = ($: EngineInterface, d: UpdateDirs, workTree: string, args: string[]) =>
+  git($, d, gitArgv({ gitDir: d.gitDir, workTree }, '-c', 'core.autocrlf=false', '--literal-pathspecs', ...args), { index: `${d.gitDir}/backup-index` })
+
+/** Puts `paths` of the folder `workTree` into the backup index. */
+const holdFiles = async ($: EngineInterface, d: UpdateDirs, workTree: string, paths: string[]) => {
+  await fileGit($, d, workTree, ['read-tree', '--empty'])
+  await fileGit($, d, workTree, ['add', '-f', '--', ...paths])
+}
+
+const copyFiles = async ($: EngineInterface, d: UpdateDirs, from: string, to: string, paths: string[]) => {
+  if (paths.length === 0) return
+  await holdFiles($, d, from, paths)
+  await fileGit($, d, to, ['checkout-index', '-f', '-a'])
+}
+
+const removeFiles = async ($: EngineInterface, d: UpdateDirs, workTree: string, paths: string[]) => {
+  if (paths.length === 0) return
+  await holdFiles($, d, workTree, paths)
+  await fileGit($, d, workTree, ['rm', '-f', '-q', '--', ...paths])
+}
+
+const updateDirs = async ($: EngineInterface): Promise<UpdateDirs> => {
+  const home = await homeDir($)
+  if (!home) throw new Error('could not find your home folder (USERPROFILE or HOME)')
+  return { home, root: $.plugin.root.replace(/\\/g, '/').replace(/\/+$/, ''), gitDir: `${home}/.claude/muka/update/repo.git` }
+}
+
+/** Fetches the repository and compares it with the installed files. Writes only in the update's git folder. */
+const lookForUpdate = async ($: EngineInterface): Promise<UpdateFound> => {
+  const d = await updateDirs($)
+  const bare = { gitDir: d.gitDir }
+  const tree = { gitDir: d.gitDir, workTree: d.root }
+  const owner = ownerOf(UPDATE_URL)
+  if (!owner) throw new Error('the repository address is not one Muka trusts')
+  if (!(await $.fs.exists(`${d.gitDir}/HEAD`))) await git($, d, ['git', 'init', '--bare', '--quiet', d.gitDir])
+  await git($, d, gitArgv({ ...bare, helper: credentialHelper(owner) }, 'fetch', '--depth', '1', '--no-tags', '--quiet', UPDATE_URL, UPDATE_BRANCH), { timeoutMs: FETCH_MS })
+  const sha = (await git($, d, gitArgv(bare, 'rev-parse', 'FETCH_HEAD'))).stdout.trim()
+  if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new Error('git gave no commit to compare with')
+  await git($, d, gitArgv(tree, 'read-tree', sha))
+  await git($, d, gitArgv(tree, 'update-index', '-q', '--refresh'))
+  const diffs = parseDiff((await git($, d, gitArgv(tree, 'diff-files', '--name-status', '-z'))).stdout)
+  const remote = versionFrom((await git($, d, gitArgv(bare, 'show', `${sha}:.claude-plugin/plugin.json`))).stdout)
+  if (!remote) throw new Error('the repository has no version number to compare with')
+  const installed = await installedVersion($)
+  const log = await git($, d, gitArgv(bare, 'show', `${sha}:CHANGELOG.md`), { mayFail: true })
+  const changes = log.exitCode === 0 ? changelogSince(log.stdout, installed === 'unknown' ? '0' : installed) : []
+  const gone: string[] = []
+  const had = await git($, d, gitArgv(bare, 'rev-parse', '--verify', '--quiet', UPDATE_REF), { mayFail: true })
+  if (had.exitCode === 0) {
+    const names = (await git($, d, gitArgv(bare, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=D', UPDATE_REF, sha))).stdout
+    for (const p of names.split('\0').filter(Boolean).map(checkedPath)) if (await $.fs.exists(`${d.root}/${p}`)) gone.push(p)
+  }
+  const kind = installKind(d.root, await $.fs.exists(`${d.root}/.git`))
+  // A folder that already matches is recorded, so a later update knows what the repository has since deleted.
+  if (kind === 'folder' && diffs.length === 0 && gone.length === 0) await git($, d, gitArgv(bare, 'update-ref', UPDATE_REF, sha))
+  return { ...d, kind, sha, installed, remote, diffs, gone, changes }
+}
+
+/** The steps for a copy Muka does not write into. */
+const manualSteps = (kind: InstallKind, root: string): string[] =>
+  kind === 'clone'
+    ? [`This copy is a git clone, so Muka does not write into it. Run: git -C "${root}" pull`, 'Then type /reload-plugins.']
+    : [
+        'Claude Code manages this copy, so Muka does not write into it. Run these:',
+        '1. git pull, in your clone of the repository',
+        '2. claude plugin marketplace update muka',
+        '3. claude plugin update muka@muka',
+        '4. /reload-plugins',
+      ]
+
+const isNewerHere = (f: UpdateFound) => f.installed !== 'unknown' && compareVersions(f.installed, f.remote) > 0
+const differing = (f: UpdateFound): string[] => [...f.diffs.map(d => d.path), ...f.gone]
+
+/** What a check says. */
+const checkText = (f: UpdateFound): string => {
+  const files = differing(f)
+  if (files.length === 0) return `Muka is up to date: version ${f.installed}, the same files as GitHub.`
+  return [
+    `${plural(files.length, 'file')} ${files.length === 1 ? 'differs' : 'differ'} from GitHub: ${files.slice(0, 8).join(', ')}${files.length > 8 ? ` and ${files.length - 8} more` : ''}.`,
+    `Installed version ${f.installed}, GitHub version ${f.remote}.`,
+    ...(f.changes.length > 0 ? ['', 'What changed:', ...f.changes, ''] : []),
+    ...(isNewerHere(f)
+      ? ['The installed copy is newer than GitHub, so Muka will not replace it.']
+      : f.kind === 'folder'
+        ? ['To apply: /muka update now. What it replaces is backed up first, and /muka update undo puts it back.']
+        : manualSteps(f.kind, f.root)),
+  ].join('\n')
+}
+
+/** Why nothing could be done, and how to do it by hand. */
+const updateFailed = (what: string, err: unknown): string =>
+  [
+    `Muka could not ${what}: ${clip(err instanceof Error ? err.message : String(err), 400)}`,
+    'Check that git is installed (https://git-scm.com). The repository is private, so git also needs your GitHub sign-in: run gh auth login, then try again.',
+    `By hand: git clone ${UPDATE_URL} (or git pull in your clone), then follow its INSTALL.md.`,
+  ].join('\n')
+
+/** One update at a time, and every failure said. */
+const oneUpdate = async (what: string, run: () => Promise<string>): Promise<{ text: string }> => {
+  if (isUpdating) return { text: 'Muka is already busy with an update. Try again when it has finished.' }
+  isUpdating = true
+  try {
+    return { text: await run() }
+  } catch (err) {
+    return { text: updateFailed(what, err) }
+  } finally {
+    isUpdating = false
+  }
+}
+
+const checkUpdate = ($: EngineInterface) =>
+  oneUpdate('check for updates', async () => {
+    await update($, menuUpdate, () => '')
+    const f = await lookForUpdate($)
+    if (f.kind === 'folder' && differing(f).length > 0 && !isNewerHere(f)) await update($, menuUpdate, () => f.remote)
+    return checkText(f)
+  })
+
+const applyUpdate = ($: EngineInterface) =>
+  oneUpdate('update', async () => {
+    const f = await lookForUpdate($)
+    const files = differing(f)
+    if (files.length === 0 || f.kind !== 'folder' || isNewerHere(f)) return checkText(f)
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const claude = `${f.home}/.claude`
+    const had = await git($, f, gitArgv({ gitDir: f.gitDir }, 'rev-parse', '--verify', '--quiet', UPDATE_REF), { mayFail: true })
+    const record: UpdateRecord = {
+      at: Date.now(),
+      root: f.root,
+      backup: `${claude}/backups/muka-update-${stamp}`,
+      from: f.installed,
+      to: f.remote,
+      ...(had.exitCode === 0 ? { previousRef: had.stdout.trim() } : {}),
+      replaced: f.diffs.filter(d => d.status !== 'D').map(d => d.path),
+      added: f.diffs.filter(d => d.status === 'D').map(d => d.path),
+      removed: f.gone,
+    }
+    // Every backup and the record are written before the first file is changed, so a half-done update can be undone.
+    const recordText = `${JSON.stringify(record, null, 2)}\n`
+    // Writing this first also makes the backup folder, which git needs to be there.
+    await $.fs.write(`${record.backup}/muka-update-record.json`, recordText)
+    await copyFiles($, f, f.root, record.backup, [...record.replaced, ...record.removed])
+    await $.fs.write(`${claude}/backups/${UPDATE_LAST}`, recordText)
+    try {
+      await removeFiles($, f, f.root, record.removed)
+      await git($, f, gitArgv({ gitDir: f.gitDir, workTree: f.root }, 'checkout-index', '-f', '-a'))
+      await git($, f, gitArgv({ gitDir: f.gitDir }, 'update-ref', UPDATE_REF, f.sha))
+    } catch (err) {
+      return `The update stopped part way: ${clip(err instanceof Error ? err.message : String(err), 400)}\nWhat it was replacing is saved in ${record.backup}. Run /muka update undo to put it back.`
+    }
+    await update($, menuUpdate, () => '')
+    return [
+      `Muka updated from ${record.from} to ${record.to}: ${record.replaced.length} replaced, ${record.added.length} added, ${record.removed.length} removed.`,
+      `What it replaced is saved in ${record.backup}. /muka update undo puts it back.`,
+      'Type /reload-plugins to load the new version.',
+    ].join('\n')
+  })
+
+const undoUpdate = ($: EngineInterface) =>
+  oneUpdate('undo the update', async () => {
+    const d = await updateDirs($)
+    const last = `${d.home}/.claude/backups/${UPDATE_LAST}`
+    if (!(await $.fs.exists(last))) return 'There is no update to undo.'
+    const record = JSON.parse(String(await $.fs.read(last))) as UpdateRecord
+    if (record.undoneAt !== undefined) return 'The last update was already undone.'
+    if (record.root !== d.root) return `The last update was of another copy (${record.root}), so nothing was changed.`
+    // The record is a file on disk: its paths are checked like git's, all before the first write.
+    for (const p of [...record.replaced, ...record.added, ...record.removed]) checkedPath(p)
+    if (!record.backup.startsWith(`${d.home}/.claude/backups/muka-update-`)) return 'The record of the last update names an unknown backup folder, so nothing was changed.'
+    await copyFiles($, d, record.backup, d.root, [...record.replaced, ...record.removed])
+    const stillThere: string[] = []
+    for (const p of record.added) if (await $.fs.exists(`${d.root}/${p}`)) stillThere.push(p)
+    await removeFiles($, d, d.root, stillThere)
+    await $.fs.write(last, `${JSON.stringify({ ...record, undoneAt: Date.now() }, null, 2)}\n`)
+    const bare = { gitDir: d.gitDir }
+    const ref = record.previousRef && /^[0-9a-f]{40,64}$/.test(record.previousRef) ? ['update-ref', UPDATE_REF, record.previousRef] : ['update-ref', '-d', UPDATE_REF]
+    await git($, d, gitArgv(bare, ...ref), { mayFail: true }).catch(() => undefined)
+    return `Update undone: the files are back to version ${record.from}. Type /reload-plugins to load them.`
+  })
+
+/** /muka version */
+const versionText = async ($: EngineInterface): Promise<{ text: string }> => ({
+  text: `Muka ${await installedVersion($)}. To look for a newer one: /muka update`,
+})
+
+/** /muka update [now | undo]. It takes no address: updates come from UPDATE_URL only. */
+const updateCommand = async ($: EngineInterface, word: string | undefined): Promise<{ text: string }> => {
+  if (word === undefined) return checkUpdate($)
+  if (word === 'now') return applyUpdate($)
+  if (word === 'undo') return undoUpdate($)
+  return { text: 'Use /muka update to check, /muka update now to apply, or /muka update undo to put the files back.' }
+}
 
 // ---------------------------------------------------------------------------
 // The Approved clip: when you approve a permission prompt (or allow a delete
@@ -8373,6 +8731,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       const toast = (text: string) => Promise.resolve($.ui.toast(text)).catch(() => undefined)
       const result = await read($, menuResult)
       const waiting = await read($, menuConfirm)
+      const offered = await read($, menuUpdate)
+      const running = await shownVersion($)
       const nowMs = await clockNow($)
       const switchBtn = (key: string, label: string, isOnNow: boolean, run: () => Promise<unknown>) => (
         <Button key={`menu-${key}`} label={`${label}: ${isOnNow ? 'on' : 'off'}`} variant={isOnNow ? 'primary' : 'secondary'} onPress={async () => { await run(); await redraw() }} />
@@ -8489,8 +8849,13 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           sure('setup-undo', 'Setup undo', 'setup undo'),
           info_('webhook-test', 'Send test alert', 'webhook test'),
         ]),
+        group(`Updates · Muka ${running}`, [
+          info_('update-check', 'Check for updates', 'update'),
+          // Offered once a check found a newer copy that Muka may write.
+          ...(offered === '' ? [] : [sure('update-now', `Update to ${offered}`, 'update now')]),
+        ]),
         <Text bold>Result</Text>,
-        result === '' ? <Text dimColor>The Info and Tools buttons print here.</Text> : <Markdown text={result.replace(/\n/g, '  \n')} />,
+        result === '' ? <Text dimColor>The Info, Tools and Updates buttons print here.</Text> : <Markdown text={result.replace(/\n/g, '  \n')} />,
         result === '' ? <Text> </Text> : <Button key="menu-clear" label="Clear" onPress={() => update($, menuResult, () => '')} />,
       ])
     }
