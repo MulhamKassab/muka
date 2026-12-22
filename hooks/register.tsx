@@ -4819,6 +4819,22 @@ export const receiptNote = (who: string, files: string[], check?: { name: string
   return `Muka: ${who} finished having changed ${plural(files.length, 'file')} (${named}${more}); ${ran}.`
 }
 
+/** The verify hold (/muka hold on|off; off by default): Main's finish is held once per prompt. */
+let verifyHold = false
+/** The files changed in this prompt that nothing has checked since. */
+const unchecked = new Set<string>()
+/** Whether this prompt has had its one hold. */
+let holdDone = false
+/** Writing that no test or build would check. */
+const DOC_FILE = /\.(md|mdx|txt|rst)$/i
+
+/** What Main reads when its finish is held. */
+export const holdText = (files: string[]): string => {
+  const named = files.slice(0, 5).map(baseName).join(', ')
+  const more = files.length > 5 ? ` and ${files.length - 5} more` : ''
+  return `Muka: hold before you finish. ${plural(files.length, 'code file')} changed in this task and nothing checked ${files.length === 1 ? 'it' : 'them'} after the last change: ${named}${more}. Run the checks that cover ${files.length === 1 ? 'it' : 'them'} now, or finish again and say what was not checked and why. This hold comes once per prompt.`
+}
+
 /** The line a code-writing helper gets when there is a plan. */
 export const planPieceLine = (plan: string): string =>
   `The plan for the whole task is at ${plan}. Your piece's Goal, May touch, Must not touch and Done when are there. The shared interfaces between pieces are fixed in it: if one needs to change, report that up instead of changing it.`
@@ -6015,6 +6031,7 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
     `- Pings: ${pingsOn ? 'on' : 'off'} (/muka ping on, /muka ping off)`,
     `- Task memory: ${memoryOn ? 'on' : 'off'} (/muka memory on|off, /muka memory, /muka memory search <words>, /muka memory clear)`,
     `- Webhook: ${webhookUrl ? `on, to ${maskWebhook(webhookUrl)}${webhookText ? ', with the words' : ''}` : 'off'} (/muka webhook <https address>, /muka webhook test, /muka webhook text on|off, /muka webhook off)`,
+    `- Verify hold: ${verifyHold ? 'on' : 'off'} (/muka hold on|off: Main's finish is held once when changed code was not checked)`,
     `- Wake guard: ${wakeGuardOn ? 'on' : 'off'} (/muka wakes on, /muka wakes off: a helper that has reported is not woken by work it left running)`,
     `- Motion: ${motionOn ? 'on' : 'off'} (/muka motion on, /muka motion off)`,
     `- Waste nudges: ${nudgesOn ? 'on' : 'off'} (/muka nudges on, /muka nudges off)`,
@@ -6456,6 +6473,16 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
     await $.store.set('webhook', url)
     return {
       text: `Muka webhook set: when a question waits 15 seconds or a long task finishes, an alert goes to ${maskWebhook(url)}. It says only that it happened (/muka webhook text on adds the project and the words). It has its own switch: /muka ping off does not stop it, /muka webhook off does. Try it: /muka webhook test.`,
+    }
+  }
+  if (words[0] === 'hold') {
+    if (words[1] !== 'on' && words[1] !== 'off') return { text: `Muka verify hold is ${verifyHold ? 'on' : 'off'}. Use /muka hold on or /muka hold off.` }
+    verifyHold = words[1] === 'on'
+    await $.store.set('verifyHold', verifyHold)
+    return {
+      text: verifyHold
+        ? `Muka verify hold on: when code files changed and nothing checked them, Main's finish is held once per prompt, to run the checks or say what was not checked.${ruleOn('verify') ? '' : ' It does nothing while the verify rule is off.'}`
+        : 'Muka verify hold off: an unverified finish is only flagged in Alerts and noted on the next prompt.',
     }
   }
   if (words[0] === 'wakes' || words[0] === 'wake') {
@@ -7154,6 +7181,7 @@ export const register: Register = on => {
     memoryOn = (await $.store.get('memory').catch(() => undefined)) === true
     motionOn = (await $.store.get('motion')) !== false
     nudgesOn = (await $.store.get('nudges')) !== false
+    verifyHold = (await $.store.get('verifyHold').catch(() => undefined)) === true
     modelGuardOn = (await $.store.get('models')) === true
     trimMode = trimModeOf(await $.store.get('trim').catch(() => undefined))
     capsHard = (await $.store.get('capsHard').catch(() => undefined)) === true
@@ -7183,6 +7211,8 @@ export const register: Register = on => {
     verifyFlagged = false
     largeSent = false
     planPath = undefined
+    unchecked.clear()
+    holdDone = false
     helperWork.clear()
     editors.clear()
     collided.clear()
@@ -7820,6 +7850,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         const inRepo = path !== undefined && !isScratchPath(path) && isOutside(path, projectRoot) && (await rootOf($, dirOf(path))) !== undefined
         const effect = verifyEffect(e.tool, args, inRepo ? undefined : projectRoot)
         if (effect) {
+          if (effect === 'check') unchecked.clear()
+          else if (path !== undefined) unchecked.add(slash(path))
           if (e.agentId !== undefined) trackWork(e.agentId, effect, e.tool, args, path, false)
           const before = (await read($, main)).verify
           const after = nextVerify(before, effect)
@@ -8063,6 +8095,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       sizeAsked = false
       updateNoted = false
       verifyFlagged = false
+      unchecked.clear()
+      holdDone = false
       reuseNoted.clear()
       capNoted.clear()
       modeNoted.clear()
@@ -8283,6 +8317,24 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       // Best effort.
     }
     return result
+  }).catch(($, e, next) => next(e))
+
+  // The verify hold (/muka hold on): Main may not finish on unchecked code without being told once.
+  on('classic.Stop', async ($, e, next) => {
+    const stopped = await next(e)
+    try {
+      if (stopped.block === undefined && verifyHold && ruleOn('verify') && !holdDone) {
+        const code = [...unchecked].filter(p => !DOC_FILE.test(p))
+        if (code.length > 0 && !(await read($, agents)).some(a => a.status === 'running')) {
+          holdDone = true
+          await ruleHit($, 'verify', 'Main', `finish held once: ${plural(code.length, 'code file')} changed and not checked`)
+          return { ...stopped, block: holdText(code) }
+        }
+      }
+    } catch {
+      // Best effort: the turn ends as it would have.
+    }
+    return stopped
   }).catch(($, e, next) => next(e))
 
   on('session.measure', async ($, e, next) => {

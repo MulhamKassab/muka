@@ -242,4 +242,37 @@ test('O6: a finished helper brings a receipt of what it changed and whether it c
   expect(receipts(await call($, { tool: 'Grep', pattern: 'd' }))).toEqual([])
 })
 
+const stop = async ($: Engine, active = false) => (await $.classic.Stop({ stop_hook_active: active } as never)) as { block?: string }
+
+test('O9: off by default; on, unchecked code holds the finish once per prompt', async ($, on) => {
+  engine(on)
+  await start($)
+  await edit($, 'C:\\work\\a.ts')
+  expect((await stop($)).block).toBeUndefined()
+  await $.command.run({ command: 'muka', args: 'hold on' } as never)
+  expect(((await $.command.run({ command: 'muka', args: '' } as never)) as { text: string }).text).toContain('Verify hold: on')
+  const held = (await stop($)).block!
+  expect(held).toContain('1 code file changed in this task and nothing checked it after the last change: a.ts.')
+  expect(held).toContain('This hold comes once per prompt.')
+  expect((await stop($)).block).toBeUndefined()
+})
+
+test('O9: checked code, documents, a running helper and the verify rule off hold nothing', async ($, on) => {
+  engine(on, { store: { verifyHold: true } })
+  await start($)
+  await edit($, 'C:\\work\\README.md')
+  expect((await stop($)).block).toBeUndefined()
+  await edit($, 'C:\\work\\a.ts')
+  await call($, { tool: 'Bash', command: 'npm test' })
+  expect((await stop($)).block).toBeUndefined()
+  await edit($, 'C:\\work\\a.ts')
+  await spawn($, 'builder')
+  expect((await stop($)).block).toBeUndefined()
+  await stopHelper($, 'agent-1')
+  await $.command.run({ command: 'muka', args: 'rule verify off' } as never)
+  expect((await stop($)).block).toBeUndefined()
+  await $.command.run({ command: 'muka', args: 'rule verify on' } as never)
+  expect((await stop($)).block).toBeDefined()
+})
+
 // end
