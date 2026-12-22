@@ -259,6 +259,8 @@ declare module 'claude-code' {
       menuResult: Shaped<string>
       /** The Menu button waiting for its second press (Setup undo, REA setup), and when it was first pressed. */
       menuConfirm: Shaped<{ key: string; at: number }>
+      /** The version the Menu's "Update to" button offers; '' when no check found one. */
+      menuUpdate: Shaped<string>
       /** The Approved clip's panel: the frame shown (-1 when nothing plays), and whether its sound is off. */
       approvedPlay: Shaped<{ frame: number; muted: boolean }>
     }
