@@ -35,6 +35,7 @@ The person pasted the short prompt from the README. Do these steps in order and 
 | `/muka decisions` / `/muka decisions <folder>` | The decision records Architecture mode keeps in a project's `docs/decisions` folder, and which are due for a second look |
 | `/muka memory on` / `/muka memory off` | Task memory: a later prompt about the same thing gets a short note naming the files an earlier one used (off by default) |
 | `/muka wakes on` / `/muka wakes off` | The wake guard: a helper that has reported is not woken again by work it left running (on by default) |
+| `/muka hold on` / `/muka hold off` | The verify hold: Main's finish is held once when changed code was not checked (off by default) |
 | `/muka recap` | Today's finished prompts |
 | `/muka report` | Efficiency over the last week, with suggestions |
 | `/muka rea` / `/muka rea setup` / `/muka rea doctor` | REA, Reverse Engineer Anything: status, install or update, checks |
