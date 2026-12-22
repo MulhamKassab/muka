@@ -149,4 +149,18 @@ test('O3: a builder is pointed at its piece in the plan, a reviewer at the Done-
   expect(seen.prompts[3]).not.toContain('PLAN.md')
 })
 
+test('O4: every helper is told to finish its background work before it reports; reading helpers get a short brief', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  const readers = ['Explore', 'researcher', 'reviewer', 'checker', 'Plan']
+  for (const type of ['builder', ...readers]) await spawn($, type)
+  for (const prompt of seen.prompts) expect(prompt).toContain('wait for or stop every background command, timer and monitor you started')
+  expect(seen.prompts[0]).toContain('You are a sub-master')
+  for (const prompt of seen.prompts.slice(1)) {
+    expect(prompt).not.toContain('You are a sub-master')
+    expect(prompt).toContain('`Muka problem:`')
+    expect(prompt.slice(BRIEF.length).trim().split('\n')).toHaveLength(3)
+  }
+})
+
 // end

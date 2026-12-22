@@ -5733,6 +5733,9 @@ export const levelOf = (list: SubAgent[], parentId: string | undefined): number 
   return level
 }
 
+/** What the wake guard depends on: a helper that has reported is not woken for a late result. */
+const WAIT_LINE = 'Before you report, wait for or stop every background command, timer and monitor you started: a helper that has reported is not woken for a late result.'
+
 /** The short version of the rules a helper gets with its brief, so it can act as a sub-master. */
 export const helperBrief = (level: number): string =>
   [
@@ -5741,7 +5744,18 @@ export const helperBrief = (level: number): string =>
     '- Name model and effort on every helper: Explore haiku/low; builder sonnet/medium; opus/high only for a bug that survived two fixes or an L review. After a real shortfall, raise the effort first, then the model.',
     '- Brief: the objective, the exact files, what is known, done-when, the output format. Report in at most 150 words: Changed / Tested / Open issues. Never ask the user: report a question up, and what you cannot fix as a `Muka problem:` line.',
     '- The same error twice: change the approach. Keep tool output small (Grep, line ranges) and updates to one headline.',
+    `- ${WAIT_LINE}`,
   ].join('\n')
+
+/** The reading helpers Muka's rules use: they get a brief of their own. */
+const BRIEFED_READERS = new Set(['Explore', 'researcher', 'reviewer', 'checker', 'Plan'])
+
+/** The three lines a reading helper gets with its brief. */
+export const READER_BRIEF = [
+  "Muka (the user's coordination rules): report once, in the length your instructions give, and keep each update to one headline line.",
+  WAIT_LINE,
+  'What you cannot fix or find goes on a line starting `Muka problem:`.',
+].join('\n')
 
 /**
  * The nudge for a filling context: once per climb past 50% (the context
@@ -7374,6 +7388,8 @@ ${largeText(rulesOff)}`)
           call = { ...call, prompt: `${e.prompt}
 
 ${helperBrief(levelOf(list, e.parentAgentId))}` }
+        } else if (BRIEFED_READERS.has(e.subagentType)) {
+          call = { ...call, prompt: `${e.prompt}\n\n${READER_BRIEF}` }
         }
       }
       // The plan Main wrote: a builder reads its piece there, a reviewer the Done-when lines.
