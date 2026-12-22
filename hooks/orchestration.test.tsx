@@ -210,4 +210,36 @@ test('O5: two helpers on one file is said once; Main fitting a finished helper\'
   expect(writers(await call($, { tool: 'Grep', pattern: 'c' }))).toEqual([])
 })
 
+const receipts = (ctx: string[]) => ctx.filter(c => c.includes('finished having changed'))
+
+test('O6: a finished helper brings a receipt of what it changed and whether it checked it', async ($, on) => {
+  engine(on)
+  await start($)
+  await spawn($, 'builder', 'the mailer')
+  await edit($, 'C:\\work\\a.ts', 'agent-1')
+  await call($, { tool: 'Bash', command: 'npm test', agentId: 'agent-1' })
+  await edit($, 'C:\\work\\b.ts', 'agent-1')
+  await stopHelper($, 'agent-1')
+  const [first] = receipts(await call($, { tool: 'Grep', pattern: 'a' }))
+  expect(first).toContain('builder ("the mailer") finished having changed 2 files (a.ts, b.ts); no test, build or lint ran after its last change.')
+  await spawn($, 'builder', 'checked')
+  await edit($, 'C:\\work\\c.ts', 'agent-2')
+  await call($, { tool: 'Bash', command: 'npm test', agentId: 'agent-2' })
+  await stopHelper($, 'agent-2')
+  expect(receipts(await call($, { tool: 'Grep', pattern: 'b' }))[0]).toContain('`npm test` ran after its last change.')
+  await spawn($, 'builder', 'broken')
+  await edit($, 'C:\\work\\d.ts', 'agent-3')
+  await call($, { tool: 'Bash', command: 'npm test fail', agentId: 'agent-3' })
+  await stopHelper($, 'agent-3')
+  expect(receipts(await call($, { tool: 'Grep', pattern: 'c' }))[0]).toContain('`npm test fail` ran after its last change and failed.')
+  // A helper that changed nothing, or with the helpers rule off: none.
+  await spawn($, 'Explore')
+  await stopHelper($, 'agent-4')
+  await $.command.run({ command: 'muka', args: 'rule helpers off' } as never)
+  await spawn($, 'builder')
+  await edit($, 'C:\\work\\e.ts', 'agent-5')
+  await stopHelper($, 'agent-5')
+  expect(receipts(await call($, { tool: 'Grep', pattern: 'd' }))).toEqual([])
+})
+
 // end

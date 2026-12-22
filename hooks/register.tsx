@@ -4793,6 +4793,32 @@ const trackWriter = async ($: EngineInterface, agentId: string | undefined, who:
   await ruleHit($, 'helpers', who, `two writers on ${name}: ${who} and ${other.type}`)
 }
 
+/** What each code-writing helper changed, and the check it ran since its last change. */
+const helperWork = new Map<string, { files: Set<string>; check?: { name: string; failed: boolean } }>()
+
+/** Keeps a helper's changed files and checks, for its receipt. */
+const trackWork = (agentId: string, effect: 'edit' | 'check', tool: string, args: Record<string, unknown>, path: string | undefined, failed: boolean): void => {
+  const work = helperWork.get(agentId)
+  if (effect === 'edit') {
+    if (path === undefined) return
+    helperWork.set(agentId, { files: (work?.files ?? new Set<string>()).add(slash(path)) })
+    return
+  }
+  if (!work) return
+  const name = typeof args.command === 'string' ? `\`${clip(clean(args.command), 80)}\`` : 'a look at the running app'
+  work.check = { name, failed }
+}
+
+/** Main's receipt for a helper that changed files: what Muka saw, not what the helper reported. */
+export const receiptNote = (who: string, files: string[], check?: { name: string; failed: boolean }): string => {
+  const named = files.slice(0, 5).map(baseName).join(', ')
+  const more = files.length > 5 ? ` and ${files.length - 5} more` : ''
+  const ran = check
+    ? `${check.name} ran after its last change${check.failed ? ' and failed' : ''}`
+    : 'no test, build or lint ran after its last change'
+  return `Muka: ${who} finished having changed ${plural(files.length, 'file')} (${named}${more}); ${ran}.`
+}
+
 /** The line a code-writing helper gets when there is a plan. */
 export const planPieceLine = (plan: string): string =>
   `The plan for the whole task is at ${plan}. Your piece's Goal, May touch, Must not touch and Done when are there. The shared interfaces between pieces are fixed in it: if one needs to change, report that up instead of changing it.`
@@ -7157,6 +7183,7 @@ export const register: Register = on => {
     verifyFlagged = false
     largeSent = false
     planPath = undefined
+    helperWork.clear()
     editors.clear()
     collided.clear()
     sizingSent = false
@@ -7783,6 +7810,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         // The guard lists its own blocks, and so does the hold on a file that enforces a record.
         if (!ran.deny.startsWith(GUARD_DENY) && !ran.deny.startsWith(HOLD_DENY) && !ran.deny.startsWith(MODEL_STOP)) await addNotice($, 'denied', who, `${label} was denied: ${ran.deny}`)
       } else if (ran.isError === true) {
+        if (e.agentId !== undefined && verifyEffect(e.tool, args) === 'check') trackWork(e.agentId, 'check', e.tool, args, undefined, true)
         await markStep($, e.agentId, e.tool_use_id, 'error')
         await addNotice($, 'error', who, `${label} failed`)
       } else {
@@ -7792,6 +7820,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         const inRepo = path !== undefined && !isScratchPath(path) && isOutside(path, projectRoot) && (await rootOf($, dirOf(path))) !== undefined
         const effect = verifyEffect(e.tool, args, inRepo ? undefined : projectRoot)
         if (effect) {
+          if (e.agentId !== undefined) trackWork(e.agentId, effect, e.tool, args, path, false)
           const before = (await read($, main)).verify
           const after = nextVerify(before, effect)
           if (after !== before) {
@@ -8090,6 +8119,12 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
       } catch {
         // Best effort.
+      }
+      // The helpers rule: what Muka saw a code-writing helper change and check.
+      const work = helperWork.get(e.agentId)
+      helperWork.delete(e.agentId)
+      if (agent && work && status === 'done' && ruleOn('helpers') && !READERS.has(agent.type) && agent.type !== 'fork') {
+        wasteState.pendingMain.push(receiptNote(`${agent.type} ("${clip(clean(agent.description), 60)}")`, [...work.files], work.check))
       }
       // The recover rule: what the helper could not fix, said on a `Muka problem:` line of its report.
       if (agent && e.reason === 'answer') await raiseProblems($, agent.type, e.answer, false).catch(() => undefined)
