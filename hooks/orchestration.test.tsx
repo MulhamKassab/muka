@@ -71,4 +71,29 @@ test('O0: a file in a git repository counts as a change to verify, though the ch
   expect(seen.toasts).toContain(FLAG)
 })
 
+/** Main's step says `answer`: how the plugin learns a task's size. */
+const say = async ($: Engine) => {
+  for await (const chunk of $.turn.step({ turnId: 's', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void chunk
+}
+const stepEngine = (on: On) =>
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: 'Size: L', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+
+const hasSteps = (ctx: string[]) => ctx.some(c => c.includes('## Large tasks: plan, then swarm'))
+
+test('O1: Main sizing a task L brings the full steps once, on its next tool result', async ($, on) => {
+  engine(on)
+  stepEngine(on)
+  await start($)
+  await say($)
+  expect(hasSteps(await call($, { tool: 'Grep', pattern: 'a' }))).toBe(true)
+  // Once per conversation, and a large prompt after it brings no second copy.
+  await $.turn.start({ turnId: 't2', text: 'again' } as never)
+  await say($)
+  expect(hasSteps(await call($, { tool: 'Grep', pattern: 'b' }))).toBe(false)
+  const big = (await $.prompt.submit({ text: 'refactor the whole project' } as never)) as { context?: string[] }
+  expect(hasSteps(big.context ?? [])).toBe(false)
+})
+
 // end

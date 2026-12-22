@@ -4727,6 +4727,9 @@ export const looksLarge = (text: string): boolean => {
   return /\b(careful mode|from scratch|end[- ]to[- ]end|one by one|refactor|migrat(e|ion)|redesign|rewrite|re-?architect|implement (the|a|all)|build (the|a|an|all)|whole (app|project|codebase|system)|all of (these|them|it))\b/i.test(t)
 }
 
+/** The full steps for a task Main sized L itself (a short prompt that did not look large). */
+export const sizedLargeNote = (off: readonly string[] = []): string => `Muka: you sized this task L. The full steps from the coordination rules:\n\n${largeText(off)}`
+
 let largeSent = false
 let lastCtx = 0
 /** Rule notes waiting for your next prompt (the verify rule's). */
@@ -7771,6 +7774,11 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     // next tool call), anything else that does not fit is told once per session.
     const sizeLearned = async (size: Size): Promise<void> => {
       promptStats.size = size
+      // Sized L on a prompt that did not look large: the full steps, once per conversation, on Main's next tool result.
+      if (size === 'L' && ruleOn('large') && !largeSent) {
+        largeSent = true
+        wasteState.pendingMain.push(sizedLargeNote(rulesOff))
+      }
       const raw = (e as { model?: unknown }).model
       const model = typeof raw === 'string' && raw ? raw : (await read($, main)).model
       const fit = ruleOn('models') && !modelStay ? modelFit(size, model) : undefined
