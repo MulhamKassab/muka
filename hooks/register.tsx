@@ -4245,7 +4245,7 @@ export const isScratchPath = (path: string): boolean => /\/temp\/|\/tmp\/|scratc
  */
 export const verifyEffect = (tool: string, args: Record<string, unknown>, root?: string): 'edit' | 'check' | undefined => {
   if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') {
-    // Only a change inside the project needs verifying: a scratch or temp file, or one outside the project root, does not.
+    // A scratch or temp file needs no verifying, nor one outside `root` (the caller leaves `root` out for a file in a git repository).
     const path = typeof args.file_path === 'string' ? args.file_path : typeof args.notebook_path === 'string' ? args.notebook_path : undefined
     if (path && (isScratchPath(path) || isOutside(path, root))) return undefined
     return 'edit'
@@ -7657,7 +7657,9 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       } else {
         const path = str(args.file_path) ?? str(args.notebook_path)
         // Did this prompt's last file change get tested, built or looked at?
-        const effect = verifyEffect(e.tool, args, projectRoot)
+        // A file in any git repository counts too: a chat often starts in an empty folder beside the projects it edits.
+        const inRepo = path !== undefined && !isScratchPath(path) && isOutside(path, projectRoot) && (await rootOf($, dirOf(path))) !== undefined
+        const effect = verifyEffect(e.tool, args, inRepo ? undefined : projectRoot)
         if (effect) {
           const before = (await read($, main)).verify
           const after = nextVerify(before, effect)
