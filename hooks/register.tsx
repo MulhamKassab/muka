@@ -7873,7 +7873,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         if (modesOn.includes('architecture')) await trackDecisions($, e.tool, args, path).catch(() => undefined)
         // Main's PLAN.md is remembered; a "Budget: $N" line in one sets this prompt's budget.
         if (path && baseName(path).toLowerCase() === 'plan.md' && (e.tool === 'Write' || e.tool === 'Edit')) {
-          if (e.agentId === undefined) planPath = slash(path)
+          // Not on a task sized S or M: a later small task must not be pointed at a plan it has nothing to do with.
+          if (e.agentId === undefined && promptStats.size !== 'S' && promptStats.size !== 'M') planPath = slash(path)
           const n = planBudget(String(args.content ?? args.new_string ?? ''))
           if (n !== undefined) await update($, main, m => ({ ...m, promptBudget: n }))
         }
@@ -7965,6 +7966,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     // next tool call), anything else that does not fit is told once per session.
     const sizeLearned = async (size: Size): Promise<void> => {
       promptStats.size = size
+      if (size !== 'L') planPath = undefined
       // Sized L on a prompt that did not look large: the full steps, once per conversation, on Main's next tool result.
       if (size === 'L' && ruleOn('large') && !largeSent) {
         largeSent = true

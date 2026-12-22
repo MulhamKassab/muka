@@ -75,9 +75,9 @@ test('O0: a file in a git repository counts as a change to verify, though the ch
 const say = async ($: Engine) => {
   for await (const chunk of $.turn.step({ turnId: 's', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void chunk
 }
-const stepEngine = (on: On) =>
+const stepEngine = (on: On, sizes: string[] = []) =>
   on('turn.step', async function* (_, e) {
-    return { turnId: e.turnId, index: e.index, answer: 'Size: L', toolUses: [], stopReason: 'end_turn', usage: null } as never
+    return { turnId: e.turnId, index: e.index, answer: `Size: ${sizes.shift() ?? 'L'}`, toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
 
 const hasSteps = (ctx: string[]) => ctx.some(c => c.includes('## Large tasks: plan, then swarm'))
@@ -133,6 +133,30 @@ test('O2: a helper\'s own compaction is left alone', async ($, on) => {
   await compact($, { agentId: 'agent-1' })
   expect(seen.instructions[0]).toBe('keep the names')
   expect(compacted(await call($, { tool: 'Grep', pattern: 'a' }))).toEqual([])
+})
+
+test('a PLAN.md written on a task sized M is not taken as the plan', async ($, on) => {
+  const seen = engine(on)
+  stepEngine(on, ['M'])
+  await start($)
+  await say($)
+  await writePlan($)
+  await spawn($, 'builder')
+  expect(seen.prompts[0]).not.toContain('PLAN.md')
+})
+
+test('a plan is forgotten once a later task is sized S', async ($, on) => {
+  const seen = engine(on)
+  stepEngine(on, ['L', 'S'])
+  await start($)
+  await say($)
+  await writePlan($)
+  await spawn($, 'builder')
+  expect(seen.prompts[0]).toContain(PLAN)
+  await $.turn.start({ turnId: 't2', text: 'a small thing' } as never)
+  await say($)
+  await spawn($, 'builder')
+  expect(seen.prompts[1]).not.toContain('PLAN.md')
 })
 
 test('O3: a builder is pointed at its piece in the plan, a reviewer at the Done-when lines, an Explore at neither', async ($, on) => {
