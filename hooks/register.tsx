@@ -50,7 +50,7 @@ export const RULES: Rule[] = [
       '',
       '- **S**: a few files and a clear change. Do it and test it yourself. No helpers.',
       '- **M**: needs research or reading many files. At most 3 helpers (see "Helpers"); you build.',
-      '- **L**: clearly over ~20 tool calls, splitting into independent pieces (different files or areas). The team, "Large tasks" below: at most 6 helpers, in waves of 3.',
+      '- **L**: clearly over ~20 tool calls, in several pieces. Plan first ("Large tasks" below); helpers only for a piece that can run on its own: at most 6, in waves of 3.',
       '- **Careful mode**: only when the user says so, or for production data, payments, or deleting data. As L, plus: the user approves PLAN.md before building, tests come first, the `checker` runs at the end.',
     ].join('\n'),
   },
@@ -58,34 +58,36 @@ export const RULES: Rule[] = [
     id: 'large',
     title: 'Large tasks: plan, then swarm',
     when: 'large',
+    check: 'A prompt that looks large, or Main saying "Size: L", brings these steps once per conversation; builders and reviewers are pointed at PLAN.md; a builder started on an L task with no plan brings one note per prompt.',
     text: [
       '## Large tasks: plan, then swarm',
       '',
       'A large task fails in two ways: pieces that do not fit together, and work lost when the context is compacted. `PLAN.md`, in the scratchpad, guards against both, so write it before anyone builds:',
       '',
+      '- the goal and the limits that hold for every piece, in two or three lines;',
       '- the phases, one short line each (they become the progress bar);',
-      '- the pieces, each with: Goal / May touch / Must not touch / Done when / Test command / Model and effort;',
+      '- the pieces, each with: Goal / May touch / Must not touch / Needs (pieces that must land first) / Done when (a check that can fail, with its command) / Model and effort;',
       '- the shared interfaces between pieces, fixed before anyone builds;',
       '- a `Budget: $N` line only if the user gave a budget for this task (none by default).',
       '',
       'Consult the advisor once, on this plan: a wrong split is the costly mistake.',
       '',
-      'Where the code is unfamiliar, one or two `Explore` helpers map it first; ask them for locations and facts, not whole files. Then one `builder` per independent piece, at most 3 per wave and 6 in all, each on the model and effort its piece needs (see "Helpers") and briefed with its piece from PLAN.md; in parallel only when their files do not overlap. Two builders is usual, a third only when the pieces are truly separate. Shared files and the interfaces between pieces stay with you. A piece that itself splits into independent parts may be run by its builder as a sub-master (see "Sub-masters").',
+      'Where the code is unfamiliar, one or two `Explore` helpers map it first; ask them for locations and facts, not whole files. Then build piece by piece yourself, in the order the Needs lines give: one writer who holds the whole plan fits the pieces best, and a helper starts cold. Hand a piece to a `builder` only when it can run beside your own work: its own files, interfaces fixed, nothing it needs still open, and big enough (about 10+ tool calls) to pay for the cold start; at most 3 at once and 6 in all, each on the model and effort its piece needs (see "Helpers"). Shared files and the interfaces between pieces stay with you. Muka tells you what each builder changed and whether it ran a check, and when two helpers change one file. A piece that itself splits into independent parts may be run by its builder as a sub-master (see "Sub-masters").',
       '',
-      'The task is done when you have read each report and checked its diff, put the pieces together, run the full tests yourself, and had one review: the `reviewer` (opus, high) once on the finished whole, against the Done-when lines, with its findings fixed. The `checker` runs only if the user asks, or in careful mode.',
+      'The task is done when every Done-when check has run and passed, you have checked each builder\'s diff and run the full tests yourself, and had one review: the `reviewer` (opus, high) once on the finished whole, for correctness against the Done-when lines. Fix what it shows with evidence; there is no second round. The `checker` runs only if the user asks, or in careful mode.',
       '',
-      'Keep PLAN.md current (pieces done, decisions made): after a compaction it is what you work from.',
+      'Keep PLAN.md current (pieces done, decisions made): after a compaction Muka points you back to it.',
     ].join('\n'),
   },
   {
     id: 'helpers',
     title: 'Helpers: which, when, how many',
     when: 'always',
-    check: 'Over a cap (helpers per prompt, running at once, a thin brief, a long report) or a helper started while a finished one of its type holds the context: one note per prompt; with /muka caps hard on, a helper over a cap is refused.',
+    check: 'Over a cap (helpers per prompt, running at once, a thin brief, a long report) or a helper started while a finished one of its type holds the context: one note per prompt; with /muka caps hard on, a helper over a cap is refused. Two writers on one file bring one note per file, and a finished code-writing helper brings a receipt of what it changed and whether it checked it.',
     text: [
       '## Helpers: which, when, how many',
       '',
-      'Helpers cost about 4x the tokens of doing the work yourself, so they pay only for independent pieces that run at once, or big reading you need only the conclusion of. Muka holds the totals: S 0 helpers, M at most 3, L at most 6, in waves of at most 3. Load the muka:helpers skill before starting a helper. Follow Muka notes without replying.',
+      'A helper starts cold and reads what it needs again, so it costs several times what doing the work yourself does; it pays only for independent pieces that run at once, or big reading you need only the conclusion of. Muka holds the totals: S 0 helpers, M at most 3, L at most 6, in waves of at most 3. Load the muka:helpers skill before starting a helper. Follow Muka notes without replying.',
     ].join('\n'),
   },
   {
@@ -113,7 +115,7 @@ export const RULES: Rule[] = [
     id: 'verify',
     title: 'Verify before done',
     when: 'always',
-    check: 'A turn that changed files and ran no test, build, lint or app check is flagged in Alerts, and the next prompt carries a note.',
+    check: 'A turn that changed files (in the chat\'s folder or any git repository) and ran no test, build, lint or app check is flagged in Alerts, and the next prompt carries a note; with /muka hold on, Main\'s finish is held once when code files were left unchecked.',
     text: [
       '## Verify before done',
       '',
@@ -124,11 +126,11 @@ export const RULES: Rule[] = [
     id: 'context',
     title: 'Context',
     when: 'always',
-    check: 'At 50% full Main is told to finish the piece in hand and run /compact.',
+    check: 'At 50% full Main is told to finish the piece in hand, bring PLAN.md up to date and tell the user it is a clean point to compact; after a compaction it is told where the plan is and which helpers are still running.',
     text: [
       '## Context',
       '',
-      'A long context makes every step cost more: send big reading to a helper so only its conclusion comes back, and start an unrelated task in a fresh chat (/clear). At about 50% full, finish the piece in hand and run /compact (tell the user), then carry on: it is upkeep, not a reason to stop.',
+      'A long context makes every step cost more: send big reading to a helper so only its conclusion comes back, and start an unrelated task in a fresh chat (/clear). Compaction is upkeep, not a reason to stop: keep PLAN.md current so nothing is lost in one, and carry on after it. You cannot type /compact: when Muka says the context is filling, finish the piece in hand and tell the user in one line that it is a clean point for it.',
     ].join('\n'),
   },
   {
@@ -139,7 +141,7 @@ export const RULES: Rule[] = [
     text: [
       '## Recover',
       '',
-      'After two failed fixes of the same problem, stop patching: go back to the last good state (git restore / rewind) and try a different approach. What you cannot fix (a missing file, a failing credential or tool, a brief that contradicts the code), do not work around silently: say it in one line starting `Muka problem:` in your final message or report, and Muka raises it in Alerts.',
+      'After two failed fixes of the same problem, stop patching: go back to the last good state (git restore / rewind) and try a different approach. What you cannot fix (a missing file, a failing credential or tool, a brief that contradicts the code): say it in one line starting `Muka problem:` in your final message or report, and Muka raises it in Alerts.',
     ].join('\n'),
   },
   {
@@ -160,14 +162,14 @@ export const RULES: Rule[] = [
     text: [
       '## Updates while working',
       '',
-      'The user follows from a small panel and wants headlines. While you work, each update is one line: what you are starting, or what you found. Do not paste or retell what helpers said to you or to each other. The detail goes in the final message, result first.',
+      'The user follows from a small panel and wants headlines. While you work, each update is one line: what you are starting, or what you found. Do not paste or retell what helpers said. The detail goes in the final message, result first.',
     ].join('\n'),
   },
 ]
 
 /** What every chat gets in place of the large-task steps, which join only a prompt that looks large. */
 export const LARGE_SUMMARY =
-  '## Large tasks\n\nFor an L task: map unfamiliar code with `Explore`, write PLAN.md (phases, pieces with Goal / May touch / Must not touch / Done when / Test command, shared interfaces), one `builder` per independent piece (at most 3 per wave, 6 in all), fit and test it yourself, then one `reviewer`. Muka adds the full rule to a large prompt.'
+  '## Large tasks\n\nFor an L task: write PLAN.md, build piece by piece yourself (a `builder` only for a piece that can run beside you; at most 3 per wave, 6 in all), then one `reviewer`. Muka adds the full rule.'
 
 const ruleIsOn = (off: readonly string[], id: string): boolean => !off.includes(id)
 
@@ -4246,7 +4248,7 @@ export const isScratchPath = (path: string): boolean => /\/temp\/|\/tmp\/|scratc
  */
 export const verifyEffect = (tool: string, args: Record<string, unknown>, root?: string): 'edit' | 'check' | undefined => {
   if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') {
-    // Only a change inside the project needs verifying: a scratch or temp file, or one outside the project root, does not.
+    // A scratch or temp file needs no verifying, nor one outside `root` (the caller leaves `root` out for a file in a git repository).
     const path = typeof args.file_path === 'string' ? args.file_path : typeof args.notebook_path === 'string' ? args.notebook_path : undefined
     if (path && (isScratchPath(path) || isOutside(path, root))) return undefined
     return 'edit'
@@ -4615,7 +4617,7 @@ export const handoffNote = (root?: string): string => {
 
 /** The note that asks Main to compact now. */
 export const compactNote = (percent: number | undefined): string =>
-  `Muka: ${percent !== undefined ? `the context is ${Math.round(percent)}% full and a` : 'a'} plan step just finished, a clean place to compact. Run /compact now (tell the user you are doing so), then carry on with the next step.`
+  `Muka: ${percent !== undefined ? `the context is ${Math.round(percent)}% full and a` : 'a'} plan step just finished. Bring PLAN.md up to date, tell the user in one line that this is a clean point for /compact, and carry on with the next step.`
 
 /** Main's conversation so far: turn time and steps, and when the hints last went. */
 const convo = { turnMs: 0, steps: 0, handoffHinted: false, compactHintAt: -Infinity }
@@ -4728,8 +4730,151 @@ export const looksLarge = (text: string): boolean => {
   return /\b(careful mode|from scratch|end[- ]to[- ]end|one by one|refactor|migrat(e|ion)|redesign|rewrite|re-?architect|implement (the|a|all)|build (the|a|an|all)|whole (app|project|codebase|system)|all of (these|them|it))\b/i.test(t)
 }
 
+/** The full steps for a task Main sized L itself (a short prompt that did not look large). */
+export const sizedLargeNote = (off: readonly string[] = []): string => `Muka: you sized this task L. The full steps from the coordination rules:\n\n${largeText(off)}`
+
 let largeSent = false
 let lastCtx = 0
+/** The plan of the task in hand: the PLAN.md Main last wrote or edited in this conversation. */
+let planPath: string | undefined
+/** Compactions handled so far, so one that both paths see (session.compact, the context drop) is handled once. */
+let compactions = 0
+
+/** The helpers still at work, by type and task, or ''. */
+const runningHelpers = (list: SubAgent[]): string =>
+  list
+    .filter(a => a.status === 'running' && a.type !== 'fork')
+    .map(a => `${a.type} ("${clip(clean(a.description), 60)}")`)
+    .join(', ')
+
+/** The large rule's note: a builder started before there is a plan. */
+export const NO_PLAN_NOTE =
+  'Muka: a builder started on a task you sized L, and no PLAN.md has been written in this conversation. Write it before the next one: pieces that do not fit together are the costly failure, and the plan fixes what each may touch and the interfaces between them.'
+
+/** Who changed each file in this prompt: path -> helper ids ('main' for Main). */
+const editors = new Map<string, Set<string>>()
+/** The files already reported as having two writers this prompt. */
+const collided = new Set<string>()
+
+/** Whether `id` is above `child` in the tree of helpers. */
+const isAbove = (list: SubAgent[], id: string, child: string): boolean => {
+  let p = list.find(a => a.id === child)?.parentId
+  for (let hop = 0; p !== undefined && hop < 10; hop++) {
+    if (p === id) return true
+    p = list.find(a => a.id === p)?.parentId
+  }
+  return false
+}
+
+/**
+ * The other writer of a file `by` ('main' or a helper id) has just changed,
+ * when the two can overwrite each other: another helper, or for Main a helper
+ * still running. A helper fitting the finished work of its own helper is not.
+ */
+export const otherWriter = (list: SubAgent[], earlier: ReadonlySet<string>, by: string): SubAgent | undefined =>
+  [...earlier]
+    .filter(id => id !== by && id !== 'main')
+    .map(id => list.find(a => a.id === id))
+    .find(a => a !== undefined && (a.status === 'running' || (by !== 'main' && !isAbove(list, by, a.id))))
+
+/** Records a change to a file, and says so once when it has two writers. */
+const trackWriter = async ($: EngineInterface, agentId: string | undefined, who: string, path: string): Promise<void> => {
+  const key = wpath(path)
+  const by = agentId ?? 'main'
+  const earlier = editors.get(key) ?? new Set<string>()
+  const list = await read($, agents)
+  const other = ruleOn('helpers') && !collided.has(key) ? otherWriter(list, earlier, by) : undefined
+  editors.set(key, earlier.add(by))
+  if (!other) return
+  collided.add(key)
+  const name = baseName(path)
+  wasteState.pendingMain.push(
+    agentId === undefined
+      ? `Muka: you changed ${name} while ${other.type}, which changed it too, is still running. Two writers on one file overwrite each other: check that file's diff.`
+      : `Muka: two helpers changed ${name} in this task (${other.type} "${clip(clean(other.description), 60)}" and ${who}). Two writers on one file overwrite each other: check that file's diff.`,
+  )
+  await ruleHit($, 'helpers', who, `two writers on ${name}: ${who} and ${other.type}`)
+}
+
+/** What each code-writing helper changed, and the check it ran since its last change. */
+const helperWork = new Map<string, { files: Set<string>; check?: { name: string; failed: boolean } }>()
+
+/** Keeps a helper's changed files and checks, for its receipt. */
+const trackWork = (agentId: string, effect: 'edit' | 'check', tool: string, args: Record<string, unknown>, path: string | undefined, failed: boolean): void => {
+  const work = helperWork.get(agentId)
+  if (effect === 'edit') {
+    if (path === undefined) return
+    helperWork.set(agentId, { files: (work?.files ?? new Set<string>()).add(slash(path)) })
+    return
+  }
+  if (!work) return
+  const name = typeof args.command === 'string' ? `\`${clip(clean(args.command), 80)}\`` : 'a look at the running app'
+  work.check = { name, failed }
+}
+
+/** Main's receipt for a helper that changed files: what Muka saw, not what the helper reported. */
+export const receiptNote = (who: string, files: string[], check?: { name: string; failed: boolean }): string => {
+  const named = files.slice(0, 5).map(baseName).join(', ')
+  const more = files.length > 5 ? ` and ${files.length - 5} more` : ''
+  const ran = check
+    ? `${check.name} ran after its last change${check.failed ? ' and failed' : ''}`
+    : 'no test, build or lint ran after its last change'
+  return `Muka: ${who} finished having changed ${plural(files.length, 'file')} (${named}${more}); ${ran}.`
+}
+
+/** The verify hold (/muka hold on|off; off by default): Main's finish is held once per prompt. */
+let verifyHold = false
+/** The files changed in this prompt that nothing has checked since. */
+const unchecked = new Set<string>()
+/** Whether this prompt has had its one hold. */
+let holdDone = false
+/** Writing that no test or build would check. */
+const DOC_FILE = /\.(md|mdx|txt|rst)$/i
+
+/** What Main reads when its finish is held. */
+export const holdText = (files: string[]): string => {
+  const named = files.slice(0, 5).map(baseName).join(', ')
+  const more = files.length > 5 ? ` and ${files.length - 5} more` : ''
+  return `Muka: hold before you finish. ${plural(files.length, 'code file')} changed in this task and nothing checked ${files.length === 1 ? 'it' : 'them'} after the last change: ${named}${more}. Run the checks that cover ${files.length === 1 ? 'it' : 'them'} now, or finish again and say what was not checked and why. This hold comes once per prompt.`
+}
+
+/** The line a code-writing helper gets when there is a plan. */
+export const planPieceLine = (plan: string): string =>
+  `The plan for the whole task is at ${plan}. Your piece's Goal, May touch, Must not touch and Done when are there. The shared interfaces between pieces are fixed in it: if one needs to change, report that up instead of changing it.`
+
+/** The line a reviewer or checker gets. */
+export const planReviewLine = (plan: string): string => `The plan for this task is at ${plan}: review the work against each piece's Done-when lines there.`
+
+/** What the summary of a compaction is asked to keep. */
+export const compactKeepNote = (plan: string | undefined, running: string): string =>
+  `In the summary, keep ${[
+    ...(plan ? [`the path of the plan (${plan}) and which of its pieces are done and which are open`] : []),
+    ...(running ? [`which helpers are still running: ${running}`] : []),
+  ].join(', and ')}.`
+
+/** Main's note after a compaction. */
+export const compactedNote = (plan: string | undefined, running: string): string =>
+  `Muka: the context was compacted.${plan ? ` The plan for this task is at ${plan}; it records what is done and what is open, so read it before going on.` : ''}${running ? ` Still running: ${running}.` : ''}`
+
+/** What a compaction took out of the context is due again; Main is told where the work stands. */
+const afterCompaction = async ($: EngineInterface): Promise<void> => {
+  compactions += 1
+  largeSent = false
+  sizingSent = false
+  budgetTold = undefined
+  modesSent.clear()
+  modeLoaded.clear()
+  decisionsSent.clear()
+  cacheSeen.compacted = true
+  // What was read is gone from the context, so reading it again is right.
+  wasteState.reads.clear()
+  // The tool results and notes are summarized away; the rules block stays.
+  resetCtx(true)
+  lastCtx = 0
+  if (!ruleOn('context') && !ruleOn('large')) return
+  const running = runningHelpers(await read($, agents))
+  if (planPath !== undefined || running) wasteState.pendingMain.push(compactedNote(planPath, running))
+}
 /** Rule notes waiting for your next prompt (the verify rule's). */
 const pendingPrompt: string[] = []
 /** This prompt's tool calls by Main, and whether the size rule has asked for a size yet. */
@@ -5682,6 +5827,9 @@ export const levelOf = (list: SubAgent[], parentId: string | undefined): number 
   return level
 }
 
+/** What the wake guard depends on: a helper that has reported is not woken for a late result. */
+const WAIT_LINE = 'Before you report, wait for or stop every background command, timer and monitor you started: a helper that has reported is not woken for a late result.'
+
 /** The short version of the rules a helper gets with its brief, so it can act as a sub-master. */
 export const helperBrief = (level: number): string =>
   [
@@ -5690,7 +5838,18 @@ export const helperBrief = (level: number): string =>
     '- Name model and effort on every helper: Explore haiku/low; builder sonnet/medium; opus/high only for a bug that survived two fixes or an L review. After a real shortfall, raise the effort first, then the model.',
     '- Brief: the objective, the exact files, what is known, done-when, the output format. Report in at most 150 words: Changed / Tested / Open issues. Never ask the user: report a question up, and what you cannot fix as a `Muka problem:` line.',
     '- The same error twice: change the approach. Keep tool output small (Grep, line ranges) and updates to one headline.',
+    `- ${WAIT_LINE}`,
   ].join('\n')
+
+/** The reading helpers Muka's rules use: they get a brief of their own. */
+const BRIEFED_READERS = new Set(['Explore', 'researcher', 'reviewer', 'checker', 'Plan'])
+
+/** The three lines a reading helper gets with its brief. */
+export const READER_BRIEF = [
+  "Muka (the user's coordination rules): report once, in the length your instructions give, and keep each update to one headline line.",
+  WAIT_LINE,
+  'What you cannot fix or find goes on a line starting `Muka problem:`.',
+].join('\n')
 
 /**
  * The nudge for a filling context: once per climb past 50% (the context
@@ -5714,7 +5873,7 @@ export const contextNudgeAt = (
   }
   if ((opts.early ?? true) && percent >= 50 && !st.ctxEarly) {
     st.ctxEarly = true
-    return { stage: 50, text: `Muka: the context is ${pct}% full. Finish the piece in hand, then run /compact (tell the user you are doing so) and carry on: compacting is upkeep, not a reason to stop. Start an unrelated task in a fresh chat (/clear), and send big reading to a helper so only its conclusion comes back.` }
+    return { stage: 50, text: `Muka: the context is ${pct}% full. Finish the piece in hand, bring PLAN.md up to date, tell the user in one line that this is a clean point for /compact, and carry on: compaction is upkeep, not a reason to stop. Start an unrelated task in a fresh chat (/clear), and send big reading to a helper so only its conclusion comes back.` }
   }
   return undefined
 }
@@ -5876,6 +6035,7 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
     `- Pings: ${pingsOn ? 'on' : 'off'} (/muka ping on, /muka ping off)`,
     `- Task memory: ${memoryOn ? 'on' : 'off'} (/muka memory on|off, /muka memory, /muka memory search <words>, /muka memory clear)`,
     `- Webhook: ${webhookUrl ? `on, to ${maskWebhook(webhookUrl)}${webhookText ? ', with the words' : ''}` : 'off'} (/muka webhook <https address>, /muka webhook test, /muka webhook text on|off, /muka webhook off)`,
+    `- Verify hold: ${verifyHold ? 'on' : 'off'} (/muka hold on|off: Main's finish is held once when changed code was not checked)`,
     `- Wake guard: ${wakeGuardOn ? 'on' : 'off'} (/muka wakes on, /muka wakes off: a helper that has reported is not woken by work it left running)`,
     `- Motion: ${motionOn ? 'on' : 'off'} (/muka motion on, /muka motion off)`,
     `- Waste nudges: ${nudgesOn ? 'on' : 'off'} (/muka nudges on, /muka nudges off)`,
@@ -5883,7 +6043,7 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
     `- Output trimming: ${trimSentence(trimMode, trimLimit)} (/muka trim auto, /muka trim on, /muka trim off, /muka trim <chars>)`,
     `- Helper caps: ${capsHard ? 'hard (refused)' : 'soft (noted)'}; ${maxDepth === 0 ? 'no depth limit' : `depth ${maxDepth}`} (/muka caps, /muka caps hard on|off, /muka depth <n|off>)`,
     '- Context: /muka context (what filled Main\'s context: rules and notes, tool results by kind)',
-    '- Handoff: /muka handoff (Main writes .claude/handoff.md for a fresh chat); /muka compact (hint Main to /compact now)',
+    '- Handoff: /muka handoff (Main writes .claude/handoff.md for a fresh chat); /muka compact (Main brings PLAN.md up to date and says it is a clean point to /compact)',
     '- Menu: /muka menu opens the ☰ tab, a button for every command',
     '- Phone: /muka phone (which screens are attached, and opens the pane for the phone)',
     '- Phone app: /muka live on|off (status file for the Muka Phone web app)',
@@ -6320,6 +6480,16 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
       text: `Muka webhook set: when a question waits 15 seconds or a long task finishes, an alert goes to ${maskWebhook(url)}. It says only that it happened (/muka webhook text on adds the project and the words). It has its own switch: /muka ping off does not stop it, /muka webhook off does. Try it: /muka webhook test.`,
     }
   }
+  if (words[0] === 'hold') {
+    if (words[1] !== 'on' && words[1] !== 'off') return { text: `Muka verify hold is ${verifyHold ? 'on' : 'off'}. Use /muka hold on or /muka hold off.` }
+    verifyHold = words[1] === 'on'
+    await $.store.set('verifyHold', verifyHold)
+    return {
+      text: verifyHold
+        ? `Muka verify hold on: when code files changed and nothing checked them, Main's finish is held once per prompt, to run the checks or say what was not checked.${ruleOn('verify') ? '' : ' It does nothing while the verify rule is off.'}`
+        : 'Muka verify hold off: an unverified finish is only flagged in Alerts and noted on the next prompt.',
+    }
+  }
   if (words[0] === 'wakes' || words[0] === 'wake') {
     if (words[1] !== undefined && words[1] !== 'on' && words[1] !== 'off') {
       return { text: `Muka wake guard is ${wakeGuardOn ? 'on' : 'off'}. Use /muka wakes on or /muka wakes off.` }
@@ -6498,7 +6668,7 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
   }
   if (words[0] === 'compact') {
     await sendToMany($, compactNote((await read($, main)).ctxPercent), { main: true, helpers: false })
-    return { text: 'Muka compact hint: Main is asked to run /compact at its next step.' }
+    return { text: 'Muka compact hint: at its next step Main is asked to bring PLAN.md up to date and tell you it is a clean point for /compact.' }
   }
   if (words[0] === 'phone') {
     let opened: { isPlaced: boolean; reason?: string } | undefined
@@ -7372,6 +7542,7 @@ export const register: Register = on => {
     memoryOn = (await $.store.get('memory').catch(() => undefined)) === true
     motionOn = (await $.store.get('motion')) !== false
     nudgesOn = (await $.store.get('nudges')) !== false
+    verifyHold = (await $.store.get('verifyHold').catch(() => undefined)) === true
     modelGuardOn = (await $.store.get('models')) === true
     trimMode = trimModeOf(await $.store.get('trim').catch(() => undefined))
     capsHard = (await $.store.get('capsHard').catch(() => undefined)) === true
@@ -7400,6 +7571,12 @@ export const register: Register = on => {
     updateNoted = false
     verifyFlagged = false
     largeSent = false
+    planPath = undefined
+    unchecked.clear()
+    holdDone = false
+    helperWork.clear()
+    editors.clear()
+    collided.clear()
     sizingSent = false
     reuseNoted.clear()
     capNoted.clear()
@@ -7680,7 +7857,14 @@ ${largeText(rulesOff)}`)
           call = { ...call, prompt: `${e.prompt}
 
 ${helperBrief(levelOf(list, e.parentAgentId))}` }
+        } else if (BRIEFED_READERS.has(e.subagentType)) {
+          call = { ...call, prompt: `${e.prompt}\n\n${READER_BRIEF}` }
         }
+      }
+      // The plan Main wrote: a builder reads its piece there, a reviewer the Done-when lines.
+      if (ruleOn('large') && planPath !== undefined && e.subagentType !== 'fork') {
+        const line = /reviewer|checker/i.test(e.subagentType) ? planReviewLine(planPath) : READERS.has(e.subagentType) ? undefined : planPieceLine(planPath)
+        if (line) call = { ...call, prompt: `${call.prompt}\n\n${line}` }
       }
       // The modes switched on: a helper that writes code gets one line per mode, whatever the rules say.
       if (modesOn.length > 0 && !READERS.has(e.subagentType) && e.subagentType !== 'fork') {
@@ -7770,6 +7954,12 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
             capNoted.add('brief')
             await tellStarter($, e.parentAgentId, starter, THIN_BRIEF_NOTE)
             await ruleHit($, 'helpers', starter, `${agent.type} started on a thin brief`)
+          }
+          // large: a builder on a task sized L with no plan written (once per prompt).
+          if (ruleOn('large') && e.subagentType === 'builder' && e.parentAgentId === undefined && promptStats.size === 'L' && planPath === undefined && !capNoted.has('plan')) {
+            capNoted.add('plan')
+            await tellStarter($, undefined, starter, NO_PLAN_NOTE)
+            await ruleHit($, 'large', 'Main', 'a builder started on a task sized L with no PLAN.md')
           }
           // size: a helper beyond what the size allows (Main's own, once per prompt).
           if (e.parentAgentId === undefined) {
@@ -8011,13 +8201,19 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         // The guard lists its own blocks, and so does the hold on a file that enforces a record.
         if (!ran.deny.startsWith(GUARD_DENY) && !ran.deny.startsWith(HOLD_DENY) && !ran.deny.startsWith(MODEL_STOP)) await addNotice($, 'denied', who, `${label} was denied: ${ran.deny}`)
       } else if (ran.isError === true) {
+        if (e.agentId !== undefined && verifyEffect(e.tool, args) === 'check') trackWork(e.agentId, 'check', e.tool, args, undefined, true)
         await markStep($, e.agentId, e.tool_use_id, 'error')
         await addNotice($, 'error', who, `${label} failed`)
       } else {
         const path = str(args.file_path) ?? str(args.notebook_path)
         // Did this prompt's last file change get tested, built or looked at?
-        const effect = verifyEffect(e.tool, args, projectRoot)
+        // A file in any git repository counts too: a chat often starts in an empty folder beside the projects it edits.
+        const inRepo = path !== undefined && !isScratchPath(path) && isOutside(path, projectRoot) && (await rootOf($, dirOf(path))) !== undefined
+        const effect = verifyEffect(e.tool, args, inRepo ? undefined : projectRoot)
         if (effect) {
+          if (effect === 'check') unchecked.clear()
+          else if (path !== undefined) unchecked.add(slash(path))
+          if (e.agentId !== undefined) trackWork(e.agentId, effect, e.tool, args, path, false)
           const before = (await read($, main)).verify
           const after = nextVerify(before, effect)
           if (after !== before) {
@@ -8027,6 +8223,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
         if (path && (e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit')) {
           await recordChange($, path, who, e.tool, args)
+          if (!isScratchPath(path)) await trackWriter($, e.agentId, who, path)
           if (isOutside(path, projectRoot)) await addNotice($, 'outside', who, `${e.tool} ${path} is outside the project folder`)
         }
         // Modes: an interface file edited before the mode's skill was loaded.
@@ -8035,8 +8232,10 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
         // Architecture mode: the project's decision log, and a structural change to answer at the end of the turn.
         if (modesOn.includes('architecture')) await trackDecisions($, e.tool, args, path).catch(() => undefined)
-        // A PLAN.md with a "Budget: $N" line sets this prompt's budget.
+        // Main's PLAN.md is remembered; a "Budget: $N" line in one sets this prompt's budget.
         if (path && baseName(path).toLowerCase() === 'plan.md' && (e.tool === 'Write' || e.tool === 'Edit')) {
+          // Not on a task sized S or M: a later small task must not be pointed at a plan it has nothing to do with.
+          if (e.agentId === undefined && promptStats.size !== 'S' && promptStats.size !== 'M') planPath = slash(path)
           const n = planBudget(String(args.content ?? args.new_string ?? ''))
           if (n !== undefined) await update($, main, m => ({ ...m, promptBudget: n }))
         }
@@ -8053,7 +8252,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
               if (compactDue(before, plan, pct, at, convo.compactHintAt)) {
                 convo.compactHintAt = at
                 wasteState.pendingMain.push(compactNote(pct))
-                await addNotice($, 'waste', 'Main', `plan step done at ${Math.round(pct ?? 0)}% context: told to /compact`)
+                await addNotice($, 'waste', 'Main', `plan step done at ${Math.round(pct ?? 0)}% context: told it is a clean point to compact`)
               }
             }
             await refreshStatus($)
@@ -8128,6 +8327,12 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     // next tool call), anything else that does not fit is told once per session.
     const sizeLearned = async (size: Size): Promise<void> => {
       promptStats.size = size
+      if (size !== 'L') planPath = undefined
+      // Sized L on a prompt that did not look large: the full steps, once per conversation, on Main's next tool result.
+      if (size === 'L' && ruleOn('large') && !largeSent) {
+        largeSent = true
+        wasteState.pendingMain.push(sizedLargeNote(rulesOff))
+      }
       const raw = (e as { model?: unknown }).model
       const model = typeof raw === 'string' && raw ? raw : (await read($, main)).model
       const fit = ruleOn('models') && !modelStay ? modelFit(size, model) : undefined
@@ -8240,6 +8445,10 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       // A new prompt from you: drop the finished subagents and the files list, keep any
       // subagent still running; the notices stay until cleared.
       await update($, agents, list => list.filter(a => a.status === 'running'))
+      // Who wrote what: only the helpers still at work carry over.
+      const stillRunning = new Set((await read($, agents)).map(a => a.id))
+      for (const [key, ids] of editors) editors.set(key, new Set([...ids].filter(id => stillRunning.has(id))))
+      collided.clear()
       await update($, changes, () => [])
       await update($, selected, () => '')
       await update($, activity, () => [])
@@ -8249,6 +8458,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       sizeAsked = false
       updateNoted = false
       verifyFlagged = false
+      unchecked.clear()
+      holdDone = false
       reuseNoted.clear()
       capNoted.clear()
       modeNoted.clear()
@@ -8305,6 +8516,12 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
       } catch {
         // Best effort.
+      }
+      // The helpers rule: what Muka saw a code-writing helper change and check.
+      const work = helperWork.get(e.agentId)
+      helperWork.delete(e.agentId)
+      if (agent && work && status === 'done' && ruleOn('helpers') && !READERS.has(agent.type) && agent.type !== 'fork') {
+        wasteState.pendingMain.push(receiptNote(`${agent.type} ("${clip(clean(agent.description), 60)}")`, [...work.files], work.check))
       }
       // The recover rule: what the helper could not fix, said on a `Muka problem:` line of its report.
       if (agent && e.reason === 'answer') await raiseProblems($, agent.type, e.answer, false).catch(() => undefined)
@@ -8442,6 +8659,48 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     return done
   })
 
+  // The main conversation compacting: the summary is asked to keep where the work stands, and Main is told after.
+  on('session.compact', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
+    let call = e
+    try {
+      if (ruleOn('context') || ruleOn('large')) {
+        const running = runningHelpers(await read($, agents))
+        if (planPath !== undefined || running) call = { ...e, instructions: [e.instructions, compactKeepNote(planPath, running)].filter(Boolean).join('\n\n') }
+      }
+    } catch {
+      // Best effort: the compaction runs as asked.
+    }
+    const before = compactions
+    const result = await next(call)
+    try {
+      // A precompute installs nothing, and a skip leaves the conversation as it was.
+      if (e.trigger !== 'precompute' && (result as { skip?: string }).skip === undefined && compactions === before) await afterCompaction($)
+    } catch {
+      // Best effort.
+    }
+    return result
+  }).catch(($, e, next) => next(e))
+
+  // The verify hold (/muka hold on): Main may not finish on unchecked code without being told once.
+  on('classic.Stop', async ($, e, next) => {
+    const stopped = await next(e)
+    try {
+      // stop_hook_active: this stop already follows a hook's block, so holding it again could loop.
+      if (stopped.block === undefined && !e.stop_hook_active && verifyHold && ruleOn('verify') && !holdDone) {
+        const code = [...unchecked].filter(p => !DOC_FILE.test(p))
+        if (code.length > 0 && !(await read($, agents)).some(a => a.status === 'running')) {
+          holdDone = true
+          await ruleHit($, 'verify', 'Main', `finish held once: ${plural(code.length, 'code file')} changed and not checked`)
+          return { ...stopped, block: holdText(code) }
+        }
+      }
+    } catch {
+      // Best effort: the turn ends as it would have.
+    }
+    return stopped
+  }).catch(($, e, next) => next(e))
+
   on('session.measure', async ($, e, next) => {
     const measured = await next(e)
     const ctx = e.context
@@ -8457,19 +8716,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     await checkBudget($).catch(() => undefined)
     // A big drop in context is a compaction: the large-task steps may be gone with it.
     if (ctx.percent !== undefined) {
-      if (lastCtx - ctx.percent >= 25) {
-        // Compacted: what was read is gone from the context, so reading it again is right.
-        largeSent = false
-        sizingSent = false
-        budgetTold = undefined
-        modesSent.clear()
-        modeLoaded.clear()
-        decisionsSent.clear()
-        cacheSeen.compacted = true
-        wasteState.reads.clear()
-        // The tool results and notes are summarized away; the rules block stays.
-        resetCtx(true)
-      }
+      // The fallback for a compaction session.compact did not see (that path leaves lastCtx at 0).
+      if (lastCtx - ctx.percent >= 25) await afterCompaction($).catch(() => undefined)
       lastCtx = ctx.percent
     }
     // A filling context: Main hears about it on its next tool result (at 50%
@@ -8479,7 +8727,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       const nudge = contextNudgeAt(wasteState, ctx.percent, { early, late: nudgesOn })
       if (nudge) {
         wasteState.pendingMain.push(nudge.text)
-        if (nudge.stage === 50) await ruleHit($, 'context', 'Main', `context ${Math.round(ctx.percent ?? 0)}% full: told to finish the piece and /compact`)
+        if (nudge.stage === 50) await ruleHit($, 'context', 'Main', `context ${Math.round(ctx.percent ?? 0)}% full: told to finish the piece and bring PLAN.md up to date`)
         else await addNotice($, 'waste', 'Main', `context ${Math.round(ctx.percent ?? 0)}% full`).catch(() => undefined)
       }
     }

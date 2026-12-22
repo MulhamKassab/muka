@@ -19,9 +19,10 @@ How to work:
 5. Check the likely edge cases for this kind of change: empty or missing input, errors and failure paths, boundaries, and anything the change could break elsewhere. Keep it proportionate: this is a review, not a full adversarial test.
 6. Stop when you have checked the change properly. Do not chase unlikely, crafted inputs.
 
-Report in 150 words or fewer:
-- Each real problem: file:line or the command you ran, what you saw, and why it matters. Most severe first.
+Report in 300 words or fewer:
+- Only what affects correctness. Each finding with file:line, what you saw, and an input or command that shows it failing. Most severe first.
+- At most 5 smaller points after them.
 - What you checked and found fine, in one or two lines.
 - A one-line verdict: PASS or FAIL.
 
-Only report problems you have evidence for. Style preferences and "could be nicer" are not problems.
+Say everything once: there is no second round. Only report problems you have evidence for. Style preferences and "could be nicer" are not problems.

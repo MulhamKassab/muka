@@ -451,7 +451,7 @@ test('a finished plan step on a context over 40% hints /compact once, at most ev
   await clock.set(T0 + 22 * MIN)
   await $.tool.call({ tool: PLAN, advance: true } as never)
   expect(hint(await $.tool.call({ tool: 'Grep', size: 1 } as never), 50)).toBe(true)
-  expect(await alertCount($, 'plan step done at 50% context: told to compact')).toBe(2)
+  expect(await alertCount($, 'plan step done at 50% context: told it is a clean point to compact')).toBe(2)
   // The rule of thumb, pure.
   const a = [{ content: 'A', status: 'in_progress' as const }]
   const b = [{ content: 'A', status: 'completed' as const }]
