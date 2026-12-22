@@ -38,6 +38,7 @@ const engine = (on: On, opts: { store?: Record<string, unknown>; repos?: string[
     return { messages: e.messages }
   })
   on('classic.Stop', () => ({}) as never)
+  on('session.end', () => ({ sessionId: 's1' }) as never)
   // The tool's answer: a failure for a command that says "fail".
   on('tool.call', (_, e) =>
     (String((e as unknown as { command?: string }).command ?? '').includes('fail') ? { isError: true, result: 'boom', text: 'boom' } : { result: {}, text: 'ok' }) as never,
@@ -103,6 +104,7 @@ const compact = ($: Engine, extra: Record<string, unknown> = {}) =>
 const measure = ($: Engine, percent: number) =>
   $.session.measure({ context: { tokens: percent * 2000, window: 200_000, percent }, rateLimits: [], changed: ['context'] } as never)
 const compacted = (ctx: string[]) => ctx.filter(c => c.startsWith('Muka: the context was compacted.'))
+const noPlan = (ctx: string[]) => ctx.filter(c => c.includes('Muka has seen no PLAN.md written for a large task'))
 
 test('O2: a compaction is asked to keep the plan and the running helpers, and Main is told once where the plan is', async ($, on) => {
   const seen = engine(on)
@@ -145,9 +147,9 @@ test('a PLAN.md written on a task sized M is not taken as the plan', async ($, o
   expect(seen.prompts[0]).not.toContain('PLAN.md')
 })
 
-test('a plan is forgotten once a later task is sized S', async ($, on) => {
+test('a task sized S is not pointed at the plan, and the large task that goes on after it still is', async ($, on) => {
   const seen = engine(on)
-  stepEngine(on, ['L', 'S'])
+  stepEngine(on, ['L', 'S', 'L'])
   await start($)
   await say($)
   await writePlan($)
@@ -157,6 +159,52 @@ test('a plan is forgotten once a later task is sized S', async ($, on) => {
   await say($)
   await spawn($, 'builder')
   expect(seen.prompts[1]).not.toContain('PLAN.md')
+  // Back on the large task: the plan is still known, and nothing says there is none.
+  await $.turn.start({ turnId: 't3', text: 'go on with the plan' } as never)
+  await say($)
+  await spawn($, 'builder')
+  expect(seen.prompts[2]).toContain(PLAN)
+  expect(noPlan(await call($, { tool: 'Grep', pattern: 'a' }))).toEqual([])
+})
+
+test('a compaction note still waiting loses the plan when the next task is sized S', async ($, on) => {
+  engine(on)
+  stepEngine(on, ['L', 'S'])
+  await start($)
+  await say($)
+  await writePlan($)
+  await call($, { tool: 'Grep', pattern: 'flush' })
+  await compact($)
+  await $.turn.start({ turnId: 't2', text: 'a small thing' } as never)
+  await say($)
+  const ctx = await call($, { tool: 'Grep', pattern: 'a' })
+  expect(ctx.some(c => c.includes(PLAN))).toBe(false)
+  expect(compacted(ctx)).toEqual([])
+})
+
+test('a /clear forgets the plan, and the empty context after it is not taken for a compaction', async ($, on) => {
+  const seen = engine(on)
+  stepEngine(on, ['L', 'L'])
+  await start($)
+  await say($)
+  await writePlan($)
+  await measure($, 60)
+  await call($, { tool: 'Grep', pattern: 'flush' })
+  await $.session.end({ reason: 'clear' } as never)
+  await $.turn.start({ turnId: 't2', text: 'a new large task' } as never)
+  await measure($, 5)
+  await say($)
+  await spawn($, 'builder')
+  const ctx = await call($, { tool: 'Grep', pattern: 'a' })
+  expect(compacted(ctx)).toEqual([])
+  expect(ctx.some(c => c.includes(PLAN))).toBe(false)
+  expect(seen.prompts[0]).not.toContain('PLAN.md')
+  expect(noPlan(ctx)).toHaveLength(1)
+  // Any other end of a session leaves the plan alone.
+  await writePlan($)
+  await $.session.end({ reason: 'other' } as never)
+  await spawn($, 'builder')
+  expect(seen.prompts[1]).toContain(PLAN)
 })
 
 test('O3: a builder is pointed at its piece in the plan, a reviewer at the Done-when lines, an Explore at neither', async ($, on) => {
@@ -168,8 +216,9 @@ test('O3: a builder is pointed at its piece in the plan, a reviewer at the Done-
   await spawn($, 'builder')
   await spawn($, 'reviewer')
   await spawn($, 'Explore')
-  expect(seen.prompts[1]).toContain(`The plan for the whole task is at ${PLAN}. Your piece's Goal, May touch, Must not touch and Done when are there.`)
-  expect(seen.prompts[2]).toContain(`The plan for this task is at ${PLAN}: review the work against each piece's Done-when lines there.`)
+  // Muka cannot tell a new large task from the same one continued, so both lines say "if".
+  expect(seen.prompts[1]).toContain(`Main's plan is at ${PLAN}. If your piece is in it, its Goal, May touch, Must not touch and Done when are there`)
+  expect(seen.prompts[2]).toContain(`Main's plan is at ${PLAN}: if this work is in it, review it against each piece's Done-when lines there.`)
   expect(seen.prompts[3]).not.toContain('PLAN.md')
 })
 
@@ -186,8 +235,6 @@ test('O4: every helper is told to finish its background work before it reports; 
     expect(prompt.slice(BRIEF.length).trim().split('\n')).toHaveLength(3)
   }
 })
-
-const noPlan = (ctx: string[]) => ctx.filter(c => c.includes('no PLAN.md has been written'))
 
 test('O8: a builder on a task sized L with no plan brings one note per prompt', async ($, on) => {
   engine(on)
@@ -220,7 +267,7 @@ test('O5: two helpers on one file is said once; Main fitting a finished helper\'
   await edit($, 'C:\\work\\a.ts', 'agent-2')
   const told = writers(await call($, { tool: 'Grep', pattern: 'a' }))
   expect(told).toHaveLength(1)
-  expect(told[0]).toContain('two helpers changed a.ts')
+  expect(told[0]).toContain('two helpers at work at once changed a.ts')
   // Main changes a file a running helper changed.
   await edit($, 'C:\\work\\b.ts', 'agent-1')
   await edit($, 'C:\\work\\b.ts')
@@ -232,6 +279,34 @@ test('O5: two helpers on one file is said once; Main fitting a finished helper\'
   await stopHelper($, 'agent-2')
   await edit($, 'C:\\work\\c.ts')
   expect(writers(await call($, { tool: 'Grep', pattern: 'c' }))).toEqual([])
+})
+
+/** Waits for the clock's next millisecond, so that two times in a row differ. */
+const tick = () => {
+  const t = Date.now()
+  while (Date.now() === t) void 0
+}
+
+test('O5: a helper that changes a file after another has finished is not two writers; one that overlapped it is', async ($, on) => {
+  engine(on)
+  await start($)
+  // A fix after a review: the first builder is done before the second starts.
+  await spawn($, 'builder', 'first')
+  await edit($, 'C:\\work\\a.ts', 'agent-1')
+  await stopHelper($, 'agent-1')
+  tick()
+  await spawn($, 'builder', 'the fix')
+  await edit($, 'C:\\work\\a.ts', 'agent-2')
+  expect(writers(await call($, { tool: 'Grep', pattern: 'a' }))).toEqual([])
+  // Two at work at once: the third finishes while the second is still going, which then changes its file.
+  await spawn($, 'builder', 'beside it')
+  await edit($, 'C:\\work\\b.ts', 'agent-3')
+  tick()
+  await stopHelper($, 'agent-3')
+  await edit($, 'C:\\work\\b.ts', 'agent-2')
+  const told = writers(await call($, { tool: 'Grep', pattern: 'b' }))
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain('two helpers at work at once changed b.ts')
 })
 
 const receipts = (ctx: string[]) => ctx.filter(c => c.includes('finished having changed'))

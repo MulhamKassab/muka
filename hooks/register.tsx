@@ -4735,10 +4735,29 @@ export const sizedLargeNote = (off: readonly string[] = []): string => `Muka: yo
 
 let largeSent = false
 let lastCtx = 0
-/** The plan of the task in hand: the PLAN.md Main last wrote or edited in this conversation. */
+/**
+ * The PLAN.md Main last wrote or edited in this conversation, on a task not sized S or M.
+ * Muka cannot tell a new large task from the same one continued, so every line that names it says "if".
+ */
 let planPath: string | undefined
+/** The compaction note still waiting for Main, so a task sized S or M that follows can take the plan out of it. */
+let compactedQueued: { text: string; running: string } | undefined
 /** Compactions handled so far, so one that both paths see (session.compact, the context drop) is handled once. */
 let compactions = 0
+
+/** The plan to name now: none on a task sized S or M, which has nothing to do with it. */
+const planNow = (): string | undefined => (promptStats.size === 'S' || promptStats.size === 'M' ? undefined : planPath)
+
+/** Takes the plan out of a compaction note that Main has not read yet. */
+const dropQueuedPlan = (): void => {
+  if (!compactedQueued) return
+  const i = wasteState.pendingMain.indexOf(compactedQueued.text)
+  if (i >= 0) {
+    if (compactedQueued.running) wasteState.pendingMain[i] = compactedNote(undefined, compactedQueued.running)
+    else wasteState.pendingMain.splice(i, 1)
+  }
+  compactedQueued = undefined
+}
 
 /** The helpers still at work, by type and task, or ''. */
 const runningHelpers = (list: SubAgent[]): string =>
@@ -4749,7 +4768,7 @@ const runningHelpers = (list: SubAgent[]): string =>
 
 /** The large rule's note: a builder started before there is a plan. */
 export const NO_PLAN_NOTE =
-  'Muka: a builder started on a task you sized L, and no PLAN.md has been written in this conversation. Write it before the next one: pieces that do not fit together are the costly failure, and the plan fixes what each may touch and the interfaces between them.'
+  'Muka: a builder started on a task you sized L, and Muka has seen no PLAN.md written for a large task in this conversation. Write it before the next one: pieces that do not fit together are the costly failure, and the plan fixes what each may touch and the interfaces between them.'
 
 /** Who changed each file in this prompt: path -> helper ids ('main' for Main). */
 const editors = new Map<string, Set<string>>()
@@ -4768,14 +4787,20 @@ const isAbove = (list: SubAgent[], id: string, child: string): boolean => {
 
 /**
  * The other writer of a file `by` ('main' or a helper id) has just changed,
- * when the two can overwrite each other: another helper, or for Main a helper
- * still running. A helper fitting the finished work of its own helper is not.
+ * when the two were at work at once and so can overwrite each other: a helper
+ * still running, or one that finished after the helper `by` started. A helper
+ * that changes a file after another has finished (a fix after a review), one
+ * fitting the finished work of its own helper, and one that was woken again
+ * (its start time is its first, so nothing shows whether they overlapped) are not.
  */
-export const otherWriter = (list: SubAgent[], earlier: ReadonlySet<string>, by: string): SubAgent | undefined =>
-  [...earlier]
+export const otherWriter = (list: SubAgent[], earlier: ReadonlySet<string>, by: string): SubAgent | undefined => {
+  const me = by === 'main' ? undefined : list.find(a => a.id === by)
+  const overlapped = (a: SubAgent): boolean => me !== undefined && !me.wakes && !isAbove(list, by, a.id) && (a.endedAt ?? 0) > me.startedAt
+  return [...earlier]
     .filter(id => id !== by && id !== 'main')
     .map(id => list.find(a => a.id === id))
-    .find(a => a !== undefined && (a.status === 'running' || (by !== 'main' && !isAbove(list, by, a.id))))
+    .find(a => a !== undefined && (a.status === 'running' || overlapped(a)))
+}
 
 /** Records a change to a file, and says so once when it has two writers. */
 const trackWriter = async ($: EngineInterface, agentId: string | undefined, who: string, path: string): Promise<void> => {
@@ -4791,7 +4816,7 @@ const trackWriter = async ($: EngineInterface, agentId: string | undefined, who:
   wasteState.pendingMain.push(
     agentId === undefined
       ? `Muka: you changed ${name} while ${other.type}, which changed it too, is still running. Two writers on one file overwrite each other: check that file's diff.`
-      : `Muka: two helpers changed ${name} in this task (${other.type} "${clip(clean(other.description), 60)}" and ${who}). Two writers on one file overwrite each other: check that file's diff.`,
+      : `Muka: two helpers at work at once changed ${name} (${other.type} "${clip(clean(other.description), 60)}" and ${who}). Two writers on one file overwrite each other: check that file's diff.`,
   )
   await ruleHit($, 'helpers', who, `two writers on ${name}: ${who} and ${other.type}`)
 }
@@ -4840,10 +4865,10 @@ export const holdText = (files: string[]): string => {
 
 /** The line a code-writing helper gets when there is a plan. */
 export const planPieceLine = (plan: string): string =>
-  `The plan for the whole task is at ${plan}. Your piece's Goal, May touch, Must not touch and Done when are there. The shared interfaces between pieces are fixed in it: if one needs to change, report that up instead of changing it.`
+  `Main's plan is at ${plan}. If your piece is in it, its Goal, May touch, Must not touch and Done when are there, and the shared interfaces between pieces are fixed in it: if one needs to change, report that up instead of changing it.`
 
 /** The line a reviewer or checker gets. */
-export const planReviewLine = (plan: string): string => `The plan for this task is at ${plan}: review the work against each piece's Done-when lines there.`
+export const planReviewLine = (plan: string): string => `Main's plan is at ${plan}: if this work is in it, review it against each piece's Done-when lines there.`
 
 /** What the summary of a compaction is asked to keep. */
 export const compactKeepNote = (plan: string | undefined, running: string): string =>
@@ -4854,11 +4879,10 @@ export const compactKeepNote = (plan: string | undefined, running: string): stri
 
 /** Main's note after a compaction. */
 export const compactedNote = (plan: string | undefined, running: string): string =>
-  `Muka: the context was compacted.${plan ? ` The plan for this task is at ${plan}; it records what is done and what is open, so read it before going on.` : ''}${running ? ` Still running: ${running}.` : ''}`
+  `Muka: the context was compacted.${plan ? ` The last plan written in this conversation is at ${plan}: if you are still on that task, it records what is done and what is open, so read it before going on.` : ''}${running ? ` Still running: ${running}.` : ''}`
 
-/** What a compaction took out of the context is due again; Main is told where the work stands. */
-const afterCompaction = async ($: EngineInterface): Promise<void> => {
-  compactions += 1
+/** What left the context with a compaction or a /clear is due again. */
+const contextGone = (): void => {
   largeSent = false
   sizingSent = false
   budgetTold = undefined
@@ -4871,9 +4895,27 @@ const afterCompaction = async ($: EngineInterface): Promise<void> => {
   // The tool results and notes are summarized away; the rules block stays.
   resetCtx(true)
   lastCtx = 0
+}
+
+/** After a compaction Main is told where the work stands. */
+const afterCompaction = async ($: EngineInterface): Promise<void> => {
+  compactions += 1
+  contextGone()
+  dropQueuedPlan()
   if (!ruleOn('context') && !ruleOn('large')) return
   const running = runningHelpers(await read($, agents))
-  if (planPath !== undefined || running) wasteState.pendingMain.push(compactedNote(planPath, running))
+  const plan = planNow()
+  if (plan === undefined && !running) return
+  const text = compactedNote(plan, running)
+  wasteState.pendingMain.push(text)
+  if (plan !== undefined) compactedQueued = { text, running }
+}
+
+/** A /clear: the conversation is over, and so is everything Muka kept about its plan. */
+const afterClear = (): void => {
+  dropQueuedPlan()
+  planPath = undefined
+  contextGone()
 }
 /** Rule notes waiting for your next prompt (the verify rule's). */
 const pendingPrompt: string[] = []
@@ -6859,6 +6901,8 @@ type UpdateRecord = {
   replaced: string[]
   added: string[]
   removed: string[]
+  /** Set once every file is in place; an update that stopped part way has none. */
+  doneAt?: number
   undoneAt?: number
 }
 
@@ -6991,6 +7035,19 @@ const checkText = (f: UpdateFound): string => {
   ].join('\n')
 }
 
+/** The record of the last update, when there is one that can be read. */
+const lastUpdate = async ($: EngineInterface, file: string): Promise<UpdateRecord | undefined> => {
+  try {
+    if (!(await $.fs.exists(file))) return undefined
+    const r = JSON.parse(String(await $.fs.read(file))) as Partial<UpdateRecord> | null
+    const lists = [r?.replaced, r?.added, r?.removed]
+    const isRecord = r !== null && typeof r === 'object' && typeof r.root === 'string' && typeof r.backup === 'string' && lists.every(l => Array.isArray(l) && l.every(p => typeof p === 'string'))
+    return isRecord ? (r as UpdateRecord) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Why nothing could be done, and how to do it by hand. */
 const updateFailed = (what: string, err: unknown): string =>
   [
@@ -7027,6 +7084,17 @@ const applyUpdate = ($: EngineInterface) =>
     if (files.length === 0 || f.kind !== 'folder' || isNewerHere(f)) return checkText(f)
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
     const claude = `${f.home}/.claude`
+    const lastFile = `${claude}/backups/${UPDATE_LAST}`
+    // An update that stopped part way holds the only copy of the files it was replacing. A second one
+    // would back up a mix of old and new and take its place, so the first is undone before another starts.
+    const prior = await lastUpdate($, lastFile)
+    if (prior && prior.root === f.root && prior.doneAt === undefined && prior.undoneAt === undefined) {
+      return [
+        'The last update stopped part way and has not been undone, so Muka will not start another one over it.',
+        `Run /muka update undo first: it puts back what that update was replacing (saved in ${prior.backup}). Then update again.`,
+        `If that backup is gone, delete ${lastFile} and update again.`,
+      ].join('\n')
+    }
     const had = await git($, f, gitArgv({ gitDir: f.gitDir }, 'rev-parse', '--verify', '--quiet', UPDATE_REF), { mayFail: true })
     const record: UpdateRecord = {
       at: Date.now(),
@@ -7044,14 +7112,17 @@ const applyUpdate = ($: EngineInterface) =>
     // Writing this first also makes the backup folder, which git needs to be there.
     await $.fs.write(`${record.backup}/muka-update-record.json`, recordText)
     await copyFiles($, f, f.root, record.backup, [...record.replaced, ...record.removed])
-    await $.fs.write(`${claude}/backups/${UPDATE_LAST}`, recordText)
+    await $.fs.write(lastFile, recordText)
     try {
       await removeFiles($, f, f.root, record.removed)
       await git($, f, gitArgv({ gitDir: f.gitDir, workTree: f.root }, 'checkout-index', '-f', '-a'))
-      await git($, f, gitArgv({ gitDir: f.gitDir }, 'update-ref', UPDATE_REF, f.sha))
     } catch (err) {
       return `The update stopped part way: ${clip(err instanceof Error ? err.message : String(err), 400)}\nWhat it was replacing is saved in ${record.backup}. Run /muka update undo to put it back.`
     }
+    // The files are in place. The ref only tells a later check what the repository has since deleted, and
+    // the record is marked done so that an undo knows the whole update landed.
+    await git($, f, gitArgv({ gitDir: f.gitDir }, 'update-ref', UPDATE_REF, f.sha), { mayFail: true }).catch(() => undefined)
+    await Promise.resolve($.fs.write(lastFile, `${JSON.stringify({ ...record, doneAt: Date.now() }, null, 2)}\n`)).catch(() => undefined)
     await update($, menuUpdate, () => '')
     return [
       `Muka updated from ${record.from} to ${record.to}: ${record.replaced.length} replaced, ${record.added.length} added, ${record.removed.length} removed.`,
@@ -7064,14 +7135,20 @@ const undoUpdate = ($: EngineInterface) =>
   oneUpdate('undo the update', async () => {
     const d = await updateDirs($)
     const last = `${d.home}/.claude/backups/${UPDATE_LAST}`
-    if (!(await $.fs.exists(last))) return 'There is no update to undo.'
-    const record = JSON.parse(String(await $.fs.read(last))) as UpdateRecord
+    const record = await lastUpdate($, last)
+    if (!record) return 'There is no update to undo.'
     if (record.undoneAt !== undefined) return 'The last update was already undone.'
     if (record.root !== d.root) return `The last update was of another copy (${record.root}), so nothing was changed.`
     // The record is a file on disk: its paths are checked like git's, all before the first write.
     for (const p of [...record.replaced, ...record.added, ...record.removed]) checkedPath(p)
     const isOurBackup = typeof record.backup === 'string' && record.backup.startsWith(`${d.home}/.claude/backups/muka-update-`) && !record.backup.split('/').includes('..')
     if (!isOurBackup) return 'The record of the last update names an unknown backup folder, so nothing was changed.'
+    // A finished update that something else has since replaced (a later install by hand): putting its old
+    // files back would leave two versions mixed.
+    if (record.doneAt !== undefined) {
+      const now = await installedVersion($)
+      if (now !== record.to) return `The installed copy is now version ${now}, not the ${record.to} that update installed, so undoing it would mix two versions. Nothing was changed.`
+    }
     await copyFiles($, d, record.backup, d.root, [...record.replaced, ...record.removed])
     const stillThere: string[] = []
     for (const p of record.added) if (await $.fs.exists(`${d.root}/${p}`)) stillThere.push(p)
@@ -7572,6 +7649,7 @@ export const register: Register = on => {
     verifyFlagged = false
     largeSent = false
     planPath = undefined
+    compactedQueued = undefined
     unchecked.clear()
     holdDone = false
     helperWork.clear()
@@ -7862,8 +7940,9 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
       }
       // The plan Main wrote: a builder reads its piece there, a reviewer the Done-when lines.
-      if (ruleOn('large') && planPath !== undefined && e.subagentType !== 'fork') {
-        const line = /reviewer|checker/i.test(e.subagentType) ? planReviewLine(planPath) : READERS.has(e.subagentType) ? undefined : planPieceLine(planPath)
+      const plan = planNow()
+      if (ruleOn('large') && plan !== undefined && e.subagentType !== 'fork') {
+        const line = /reviewer|checker/i.test(e.subagentType) ? planReviewLine(plan) : READERS.has(e.subagentType) ? undefined : planPieceLine(plan)
         if (line) call = { ...call, prompt: `${call.prompt}\n\n${line}` }
       }
       // The modes switched on: a helper that writes code gets one line per mode, whatever the rules say.
@@ -8327,7 +8406,9 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     // next tool call), anything else that does not fit is told once per session.
     const sizeLearned = async (size: Size): Promise<void> => {
       promptStats.size = size
-      if (size !== 'L') planPath = undefined
+      // A task sized S or M has nothing to do with an earlier plan: a compaction note still waiting loses it.
+      // The plan itself is kept, for the large task that may go on after it.
+      if (size !== 'L') dropQueuedPlan()
       // Sized L on a prompt that did not look large: the full steps, once per conversation, on Main's next tool result.
       if (size === 'L' && ruleOn('large') && !largeSent) {
         largeSent = true
@@ -8680,6 +8761,16 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       // Best effort.
     }
     return result
+  }).catch(($, e, next) => next(e))
+
+  // A /clear ends the conversation and no session.start follows it: its plan goes with it.
+  on('session.end', async ($, e, next) => {
+    try {
+      if (e.reason === 'clear') afterClear()
+    } catch {
+      // Best effort: the session ends as it would have.
+    }
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   // The verify hold (/muka hold on): Main may not finish on unchecked code without being told once.

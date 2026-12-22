@@ -49,7 +49,7 @@ Muka has a version number (`/muka version`, and in `/muka status`); `CHANGELOG.m
 
 Nothing is checked on its own. `/muka update`, or **Check for updates** in the Menu, compares the installed copy with `main` of this repository and lists what differs. It uses git, and your GitHub sign-in for the private repository (`gh auth login`).
 
-- **A plain folder** (for example `~/.claude/mods/muka`): `/muka update now`, or **Update to …** in the Menu (press twice), backs up every file it will replace or remove to `~/.claude/backups/muka-update-<time>/`, then writes the new ones. Type `/reload-plugins` afterwards. `/muka update undo` puts the files back.
+- **A plain folder** (for example `~/.claude/mods/muka`): `/muka update now`, or **Update to …** in the Menu (press twice), backs up every file it will replace or remove to `~/.claude/backups/muka-update-<time>/`, then writes the new ones. Type `/reload-plugins` afterwards. `/muka update undo` puts the files back. An update that stopped part way has to be undone before the next one starts, and an undo is refused once another version has been installed over it.
 - **A git clone:** `git -C <folder> pull`, then `/reload-plugins`.
 - **A marketplace install** (the steps above): `git -C ~/muka pull`, `claude plugin marketplace update muka`, `claude plugin update muka@muka`, `/reload-plugins`.
 
@@ -115,9 +115,9 @@ Each rule says what is wanted and why, without capitals for emphasis; the number
 
 Where Muka can see the fact a rule is about, it acts on it (`docs/decisions/0007`):
 
-- **The plan:** Main saying `Size: L` brings the full large-task steps once; a builder started on an L task with no PLAN.md brings a note; builders and reviewers are told where the plan is.
+- **The plan:** Main saying `Size: L` brings the full large-task steps once; a builder started on an L task with no PLAN.md brings a note; builders and reviewers are told where the plan is, in words that hold only if their work is in it. A task sized S or M is not pointed at it, and a `/clear` forgets it.
 - **Compaction:** the summary is asked to keep the plan's path, the pieces done and open and the running helpers, and Main is told after it where the plan is.
-- **Helpers' work:** each finished code-writing helper brings Main a receipt (the files it changed, and whether a test, build or lint ran after the last change); two writers on one file bring a note.
+- **Helpers' work:** each finished code-writing helper brings Main a receipt (the files it changed, and whether a test, build or lint ran after the last change); two writers at work at once on one file bring a note.
 - **Helper briefs:** every helper Muka briefs is told to finish its background work before it reports; reading helpers get three lines, code-writing ones the short rules.
 - **Verify hold** (`/muka hold on`, off by default): Main's finish is held once per prompt when code files changed, nothing checked them since, and no helper is running.
 

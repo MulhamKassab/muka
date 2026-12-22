@@ -27,6 +27,8 @@ The engine gives a plugin `$.process.run` and can read and write files. The term
 - The helper asks the GitHub CLI for the token and gives it to git. It never enters Muka.
 - Only a plain folder is written. A git clone or a marketplace copy is checked, and Muka says what to run.
 - A copy with a higher version than GitHub's is not replaced.
+- An update that stopped part way is undone before another one may start: a second one would back up a mix of old and new files and take the place of the only record of the first.
+- An undo is refused when the installed version is no longer the one that update installed, since putting old files back would mix two versions.
 
 ## Consequences
 

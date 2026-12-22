@@ -209,9 +209,15 @@ test('apply backs up and records before it changes anything, and undo puts it ba
     'add plugin old.txt',
     'rm plugin old.txt',
     'git checkout-index',
+    // The record again, now marked done.
+    'write muka-update-last.json',
   ])
   const record = JSON.parse(files.get(LAST)!)
   expect(record).toMatchObject({ from: '1.1.0', to: '1.2.0', previousRef: OLD, replaced: ['README.md'], added: ['new.txt'], removed: ['old.txt'] })
+  // Marked done once every file is in place.
+  expect(record.doneAt).toBeDefined()
+  // The fake git writes no files: the new plugin.json is put there by hand.
+  files.set(`${record.root}/.claude-plugin/plugin.json`, JSON.stringify({ version: '1.2.0' }))
 
   log.length = 0
   const undone = await muka($, 'update undo')
@@ -310,6 +316,43 @@ test('an update that stops part way points at the backup', async ($, on) => {
   expect(text).toContain('stopped part way')
   expect(text).toContain('/muka update undo')
   expect(JSON.parse(files.get(LAST)!).replaced).toEqual(['README.md'])
+  expect(JSON.parse(files.get(LAST)!).doneAt).toBeUndefined()
+})
+
+test('an update that stopped part way is undone before another one may start', async ($, on) => {
+  const { files, log } = engine(on, { diff: 'M\0README.md\0M\0INSTALL.md\0', checkoutFails: true })
+  await start($)
+  await muka($, 'update now')
+  const first = files.get(LAST)!
+  // A second try would back up a mix of old and new files and replace the record of the first.
+  log.length = 0
+  const again = await muka($, 'update now')
+  expect(again).toContain('stopped part way and has not been undone')
+  expect(again).toContain('/muka update undo')
+  expect(writes(log)).toEqual([])
+  expect(files.get(LAST)).toBe(first)
+  // The undo puts back everything the first try was replacing, whatever version the folder now says.
+  const undone = await muka($, 'update undo')
+  expect(undone).toContain('Update undone')
+  expect(writes(log).filter(l => l.startsWith('add '))).toEqual(['add backup README.md INSTALL.md'])
+  // Undone: the next update starts.
+  log.length = 0
+  expect(await muka($, 'update now')).toContain('stopped part way:')
+  expect(writes(log).some(l => l.startsWith('add plugin'))).toBe(true)
+})
+
+test('an undo is refused when the installed version is no longer the one that update installed', async ($, on) => {
+  const { files, log } = engine(on, { diff: 'M\0README.md\0' })
+  await start($)
+  await muka($, 'update now')
+  const record = JSON.parse(files.get(LAST)!)
+  // Installed by hand since: a newer version than the update's.
+  files.set(`${record.root}/.claude-plugin/plugin.json`, JSON.stringify({ version: '1.3.0' }))
+  log.length = 0
+  const text = await muka($, 'update undo')
+  expect(text).toContain('is now version 1.3.0, not the 1.2.0 that update installed')
+  expect(writes(log)).toEqual([])
+  expect(JSON.parse(files.get(LAST)!).undoneAt).toBeUndefined()
 })
 
 test('the Menu checks, then offers the new version behind a second press', async ($, on) => {
