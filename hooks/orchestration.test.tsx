@@ -96,4 +96,43 @@ test('O1: Main sizing a task L brings the full steps once, on its next tool resu
   expect(hasSteps(big.context ?? [])).toBe(false)
 })
 
+const PLAN = 'C:/tmp/s/scratchpad/PLAN.md'
+const writePlan = ($: Engine) => call($, { tool: 'Write', file_path: PLAN, content: '# Plan\n' })
+const compact = ($: Engine, extra: Record<string, unknown> = {}) =>
+  $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'hello', toolUses: [] }], instructions: 'keep the names', ...extra } as never)
+const measure = ($: Engine, percent: number) =>
+  $.session.measure({ context: { tokens: percent * 2000, window: 200_000, percent }, rateLimits: [], changed: ['context'] } as never)
+const compacted = (ctx: string[]) => ctx.filter(c => c.startsWith('Muka: the context was compacted.'))
+
+test('O2: a compaction is asked to keep the plan and the running helpers, and Main is told once where the plan is', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await writePlan($)
+  await spawn($, 'builder', 'the mailer')
+  await measure($, 45)
+  await compact($)
+  expect(seen.instructions[0]!.startsWith('keep the names\n\n')).toBe(true)
+  expect(seen.instructions[0]).toContain(PLAN)
+  expect(seen.instructions[0]).toContain('builder ("the mailer")')
+  // The drop the next reading shows is the same compaction.
+  await measure($, 10)
+  const told = compacted(await call($, { tool: 'Grep', pattern: 'a' }))
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain(PLAN)
+  expect(told[0]).toContain('Still running: builder ("the mailer")')
+  // A compaction only the context percent shows is told too.
+  await measure($, 60)
+  await measure($, 15)
+  expect(compacted(await call($, { tool: 'Grep', pattern: 'b' }))).toHaveLength(1)
+})
+
+test('O2: a helper\'s own compaction is left alone', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await writePlan($)
+  await compact($, { agentId: 'agent-1' })
+  expect(seen.instructions[0]).toBe('keep the names')
+  expect(compacted(await call($, { tool: 'Grep', pattern: 'a' }))).toEqual([])
+})
+
 // end

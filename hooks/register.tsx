@@ -4732,6 +4732,48 @@ export const sizedLargeNote = (off: readonly string[] = []): string => `Muka: yo
 
 let largeSent = false
 let lastCtx = 0
+/** The plan of the task in hand: the PLAN.md Main last wrote or edited in this conversation. */
+let planPath: string | undefined
+/** Compactions handled so far, so one that both paths see (session.compact, the context drop) is handled once. */
+let compactions = 0
+
+/** The helpers still at work, by type and task, or ''. */
+const runningHelpers = (list: SubAgent[]): string =>
+  list
+    .filter(a => a.status === 'running' && a.type !== 'fork')
+    .map(a => `${a.type} ("${clip(clean(a.description), 60)}")`)
+    .join(', ')
+
+/** What the summary of a compaction is asked to keep. */
+export const compactKeepNote = (plan: string | undefined, running: string): string =>
+  `In the summary, keep ${[
+    ...(plan ? [`the path of the plan (${plan}) and which of its pieces are done and which are open`] : []),
+    ...(running ? [`which helpers are still running: ${running}`] : []),
+  ].join(', and ')}.`
+
+/** Main's note after a compaction. */
+export const compactedNote = (plan: string | undefined, running: string): string =>
+  `Muka: the context was compacted.${plan ? ` The plan for this task is at ${plan}; it records what is done and what is open, so read it before going on.` : ''}${running ? ` Still running: ${running}.` : ''}`
+
+/** What a compaction took out of the context is due again; Main is told where the work stands. */
+const afterCompaction = async ($: EngineInterface): Promise<void> => {
+  compactions += 1
+  largeSent = false
+  sizingSent = false
+  budgetTold = undefined
+  modesSent.clear()
+  modeLoaded.clear()
+  decisionsSent.clear()
+  cacheSeen.compacted = true
+  // What was read is gone from the context, so reading it again is right.
+  wasteState.reads.clear()
+  // The tool results and notes are summarized away; the rules block stays.
+  resetCtx(true)
+  lastCtx = 0
+  if (!ruleOn('context') && !ruleOn('large')) return
+  const running = runningHelpers(await read($, agents))
+  if (planPath !== undefined || running) wasteState.pendingMain.push(compactedNote(planPath, running))
+}
 /** Rule notes waiting for your next prompt (the verify rule's). */
 const pendingPrompt: string[] = []
 /** This prompt's tool calls by Main, and whether the size rule has asked for a size yet. */
@@ -7044,6 +7086,7 @@ export const register: Register = on => {
     updateNoted = false
     verifyFlagged = false
     largeSent = false
+    planPath = undefined
     sizingSent = false
     reuseNoted.clear()
     capNoted.clear()
@@ -7681,8 +7724,9 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
         // Architecture mode: the project's decision log, and a structural change to answer at the end of the turn.
         if (modesOn.includes('architecture')) await trackDecisions($, e.tool, args, path).catch(() => undefined)
-        // A PLAN.md with a "Budget: $N" line sets this prompt's budget.
+        // Main's PLAN.md is remembered; a "Budget: $N" line in one sets this prompt's budget.
         if (path && baseName(path).toLowerCase() === 'plan.md' && (e.tool === 'Write' || e.tool === 'Edit')) {
+          if (e.agentId === undefined) planPath = slash(path)
           const n = planBudget(String(args.content ?? args.new_string ?? ''))
           if (n !== undefined) await update($, main, m => ({ ...m, promptBudget: n }))
         }
@@ -8093,6 +8137,29 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     return done
   })
 
+  // The main conversation compacting: the summary is asked to keep where the work stands, and Main is told after.
+  on('session.compact', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
+    let call = e
+    try {
+      if (ruleOn('context') || ruleOn('large')) {
+        const running = runningHelpers(await read($, agents))
+        if (planPath !== undefined || running) call = { ...e, instructions: [e.instructions, compactKeepNote(planPath, running)].filter(Boolean).join('\n\n') }
+      }
+    } catch {
+      // Best effort: the compaction runs as asked.
+    }
+    const before = compactions
+    const result = await next(call)
+    try {
+      // A precompute installs nothing, and a skip leaves the conversation as it was.
+      if (e.trigger !== 'precompute' && (result as { skip?: string }).skip === undefined && compactions === before) await afterCompaction($)
+    } catch {
+      // Best effort.
+    }
+    return result
+  }).catch(($, e, next) => next(e))
+
   on('session.measure', async ($, e, next) => {
     const measured = await next(e)
     const ctx = e.context
@@ -8108,19 +8175,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     await checkBudget($).catch(() => undefined)
     // A big drop in context is a compaction: the large-task steps may be gone with it.
     if (ctx.percent !== undefined) {
-      if (lastCtx - ctx.percent >= 25) {
-        // Compacted: what was read is gone from the context, so reading it again is right.
-        largeSent = false
-        sizingSent = false
-        budgetTold = undefined
-        modesSent.clear()
-        modeLoaded.clear()
-        decisionsSent.clear()
-        cacheSeen.compacted = true
-        wasteState.reads.clear()
-        // The tool results and notes are summarized away; the rules block stays.
-        resetCtx(true)
-      }
+      // The fallback for a compaction session.compact did not see (that path leaves lastCtx at 0).
+      if (lastCtx - ctx.percent >= 25) await afterCompaction($).catch(() => undefined)
       lastCtx = ctx.percent
     }
     // A filling context: Main hears about it on its next tool result (at 50%
