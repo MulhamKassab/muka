@@ -91,7 +91,7 @@ test('the new rule texts say what the rule controller asks', () => {
   expect(text('context')).toMatch(/fresh chat \(\/clear\)/)
   expect(text('recover')).toMatch(/two failed fixes of the same problem, stop patching: go back to the last good state \(git restore \/ rewind\)/)
   // The rules Muka checks say how.
-  expect(RULES.filter(r => r.check).map(r => r.id)).toEqual(['size', 'helpers', 'models', 'verify', 'context', 'recover', 'updates'])
+  expect(RULES.filter(r => r.check).map(r => r.id)).toEqual(['size', 'large', 'helpers', 'models', 'verify', 'context', 'recover', 'updates'])
 })
 
 test('a rule switched off is left out of the core, the full rules and the large steps', () => {
@@ -153,7 +153,7 @@ test('the rules card: a row per rule, ON/OFF, and checked counts', () => {
   expect(c.source).toContain('CHECKED · 3')
   expect(c.source.match(/>ON<\/text>/g)).toHaveLength(9)
   expect(c.source.match(/>OFF<\/text>/g)).toHaveLength(1)
-  expect(c.source.match(/checked: \d/g)).toHaveLength(7)
+  expect(c.source.match(/checked: \d/g)).toHaveLength(8)
   // Strict XML: no double quote inside an attribute value, nothing unescaped.
   expect(c.source).not.toMatch(/="[^"]*"[^\s/>]/)
   expect(c.source).not.toMatch(/&(?!amp;|lt;|gt;|quot;|apos;|#)/)
@@ -241,7 +241,7 @@ test('/muka rules lists every rule with its state and checks; /muka rule rejects
   expect(list).toMatch(/^Muka rules \(on\); 9 of 10 switched on:/)
   expect(list).toMatch(/- ON  models: Models · checked: 0/)
   expect(list).toMatch(/- OFF recover: Recover · checked: 0/)
-  expect(list).toMatch(/- ON  large: Large tasks: plan, then swarm \(large prompts\)\n/)
+  expect(list).toMatch(/- ON  large: Large tasks: plan, then swarm \(large prompts\) · checked: 0\n/)
   expect(list).toMatch(/- ON  questions: Questions\n/)
   expect((await muka($, 'rule nope off')).text).toMatch(/^Muka has no rule nope\. The rules: size, large/)
   expect((await muka($, 'rule all off')).text).toMatch(/^Muka rules off: Size every task first, /)

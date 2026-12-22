@@ -138,7 +138,7 @@ test('the tuned rule texts: the helper table with its exact counts, the brief un
   const text = (id: string) => RULES.find(r => r.id === id)!.text
   expect(text('size')).toContain('- **M**: needs research or reading many files. At most 3 helpers (see "Helpers"); you build.')
   expect(text('size')).toMatch(/\*\*S\*\*: .*No helpers\./)
-  expect(text('size')).toContain('at most 6 helpers, in waves of 3')
+  expect(text('size')).toContain('at most 6, in waves of 3')
   const helpers = text('helpers')
   expect(helpers.startsWith('## Helpers: which, when, how many')).toBe(true)
   expect(RULES.find(r => r.id === 'helpers')!.title).toBe('Helpers: which, when, how many')
@@ -156,7 +156,7 @@ test('the tuned rule texts: the helper table with its exact counts, the brief un
   expect(text('submasters')).toContain('only for an L piece whose parts have their own files: at most 2, and at most two levels below the master unless the user lifts the limit; else it does the piece itself')
   expect(text('submasters')).toContain('150 words')
   expect(text('submasters')).toContain("to keep the master's context small")
-  expect(text('large')).toContain('at most 3 per wave and 6 in all')
+  expect(text('large')).toContain('at most 3 at once and 6 in all')
   expect(text('large')).toContain('`reviewer` (opus, high) once')
   expect(text('verify')).toContain('the `verify` skill')
   expect(text('verify')).toContain('targeted tests while working, then the full suite, build, linter and the app')

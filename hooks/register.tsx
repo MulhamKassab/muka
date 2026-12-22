@@ -50,7 +50,7 @@ export const RULES: Rule[] = [
       '',
       '- **S**: a few files and a clear change. Do it and test it yourself. No helpers.',
       '- **M**: needs research or reading many files. At most 3 helpers (see "Helpers"); you build.',
-      '- **L**: clearly over ~20 tool calls, splitting into independent pieces (different files or areas). The team, "Large tasks" below: at most 6 helpers, in waves of 3.',
+      '- **L**: clearly over ~20 tool calls, in several pieces. Plan first ("Large tasks" below); helpers only for a piece that can run on its own: at most 6, in waves of 3.',
       '- **Careful mode**: only when the user says so, or for production data, payments, or deleting data. As L, plus: the user approves PLAN.md before building, tests come first, the `checker` runs at the end.',
     ].join('\n'),
   },
@@ -58,30 +58,32 @@ export const RULES: Rule[] = [
     id: 'large',
     title: 'Large tasks: plan, then swarm',
     when: 'large',
+    check: 'A prompt that looks large, or Main saying "Size: L", brings these steps once per conversation; builders and reviewers are pointed at PLAN.md; a builder started on an L task with no plan brings one note per prompt.',
     text: [
       '## Large tasks: plan, then swarm',
       '',
       'A large task fails in two ways: pieces that do not fit together, and work lost when the context is compacted. `PLAN.md`, in the scratchpad, guards against both, so write it before anyone builds:',
       '',
+      '- the goal and the limits that hold for every piece, in two or three lines;',
       '- the phases, one short line each (they become the progress bar);',
-      '- the pieces, each with: Goal / May touch / Must not touch / Done when / Test command / Model and effort;',
+      '- the pieces, each with: Goal / May touch / Must not touch / Needs (pieces that must land first) / Done when (a check that can fail, with its command) / Model and effort;',
       '- the shared interfaces between pieces, fixed before anyone builds;',
       '- a `Budget: $N` line only if the user gave a budget for this task (none by default).',
       '',
       'Consult the advisor once, on this plan: a wrong split is the costly mistake.',
       '',
-      'Where the code is unfamiliar, one or two `Explore` helpers map it first; ask them for locations and facts, not whole files. Then one `builder` per independent piece, at most 3 per wave and 6 in all, each on the model and effort its piece needs (see "Helpers") and briefed with its piece from PLAN.md; in parallel only when their files do not overlap. Two builders is usual, a third only when the pieces are truly separate. Shared files and the interfaces between pieces stay with you. A piece that itself splits into independent parts may be run by its builder as a sub-master (see "Sub-masters").',
+      'Where the code is unfamiliar, one or two `Explore` helpers map it first; ask them for locations and facts, not whole files. Then build piece by piece yourself, in the order the Needs lines give: one writer who holds the whole plan fits the pieces best, and a helper starts cold. Hand a piece to a `builder` only when it can run beside your own work: its own files, interfaces fixed, nothing it needs still open, and big enough (about 10+ tool calls) to pay for the cold start; at most 3 at once and 6 in all, each on the model and effort its piece needs (see "Helpers"). Shared files and the interfaces between pieces stay with you. Muka tells you what each builder changed and whether it ran a check, and when two helpers change one file. A piece that itself splits into independent parts may be run by its builder as a sub-master (see "Sub-masters").',
       '',
-      'The task is done when you have read each report and checked its diff, put the pieces together, run the full tests yourself, and had one review: the `reviewer` (opus, high) once on the finished whole, against the Done-when lines, with its findings fixed. The `checker` runs only if the user asks, or in careful mode.',
+      'The task is done when every Done-when check has run and passed, you have checked each builder\'s diff and run the full tests yourself, and had one review: the `reviewer` (opus, high) once on the finished whole, for correctness against the Done-when lines. Fix what it shows with evidence; there is no second round. The `checker` runs only if the user asks, or in careful mode.',
       '',
-      'Keep PLAN.md current (pieces done, decisions made): after a compaction it is what you work from.',
+      'Keep PLAN.md current (pieces done, decisions made): after a compaction Muka points you back to it.',
     ].join('\n'),
   },
   {
     id: 'helpers',
     title: 'Helpers: which, when, how many',
     when: 'always',
-    check: 'Over a cap (helpers per prompt, running at once, a thin brief, a long report) or a helper started while a finished one of its type holds the context: one note per prompt; with /muka caps hard on, a helper over a cap is refused.',
+    check: 'Over a cap (helpers per prompt, running at once, a thin brief, a long report) or a helper started while a finished one of its type holds the context: one note per prompt; with /muka caps hard on, a helper over a cap is refused. Two writers on one file bring one note per file, and a finished code-writing helper brings a receipt of what it changed and whether it checked it.',
     text: [
       '## Helpers: which, when, how many',
       '',
@@ -113,7 +115,7 @@ export const RULES: Rule[] = [
     id: 'verify',
     title: 'Verify before done',
     when: 'always',
-    check: 'A turn that changed files and ran no test, build, lint or app check is flagged in Alerts, and the next prompt carries a note.',
+    check: 'A turn that changed files (in the chat\'s folder or any git repository) and ran no test, build, lint or app check is flagged in Alerts, and the next prompt carries a note; with /muka hold on, Main\'s finish is held once when code files were left unchecked.',
     text: [
       '## Verify before done',
       '',
@@ -167,7 +169,7 @@ export const RULES: Rule[] = [
 
 /** What every chat gets in place of the large-task steps, which join only a prompt that looks large. */
 export const LARGE_SUMMARY =
-  '## Large tasks\n\nFor an L task: write PLAN.md, build piece by piece yourself (a `builder` only for a piece that can run beside you; at most 3 per wave, 6 in all), then one `reviewer`. Muka adds the rest.'
+  '## Large tasks\n\nFor an L task: write PLAN.md, build piece by piece yourself (a `builder` only for a piece that can run beside you; at most 3 per wave, 6 in all), then one `reviewer`. Muka adds the full rule.'
 
 const ruleIsOn = (off: readonly string[], id: string): boolean => !off.includes(id)
 
