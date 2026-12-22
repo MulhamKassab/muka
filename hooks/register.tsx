@@ -4744,6 +4744,10 @@ const runningHelpers = (list: SubAgent[]): string =>
     .map(a => `${a.type} ("${clip(clean(a.description), 60)}")`)
     .join(', ')
 
+/** The large rule's note: a builder started before there is a plan. */
+export const NO_PLAN_NOTE =
+  'Muka: a builder started on a task you sized L, and no PLAN.md has been written in this conversation. Write it before the next one: pieces that do not fit together are the costly failure, and the plan fixes what each may touch and the interfaces between them.'
+
 /** The line a code-writing helper gets when there is a plan. */
 export const planPieceLine = (plan: string): string =>
   `The plan for the whole task is at ${plan}. Your piece's Goal, May touch, Must not touch and Done when are there. The shared interfaces between pieces are fixed in it: if one needs to change, report that up instead of changing it.`
@@ -7485,6 +7489,12 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
             capNoted.add('brief')
             await tellStarter($, e.parentAgentId, starter, THIN_BRIEF_NOTE)
             await ruleHit($, 'helpers', starter, `${agent.type} started on a thin brief`)
+          }
+          // large: a builder on a task sized L with no plan written (once per prompt).
+          if (ruleOn('large') && e.subagentType === 'builder' && e.parentAgentId === undefined && promptStats.size === 'L' && planPath === undefined && !capNoted.has('plan')) {
+            capNoted.add('plan')
+            await tellStarter($, undefined, starter, NO_PLAN_NOTE)
+            await ruleHit($, 'large', 'Main', 'a builder started on a task sized L with no PLAN.md')
           }
           // size: a helper beyond what the size allows (Main's own, once per prompt).
           if (e.parentAgentId === undefined) {

@@ -163,4 +163,23 @@ test('O4: every helper is told to finish its background work before it reports; 
   }
 })
 
+const noPlan = (ctx: string[]) => ctx.filter(c => c.includes('no PLAN.md has been written'))
+
+test('O8: a builder on a task sized L with no plan brings one note per prompt', async ($, on) => {
+  engine(on)
+  stepEngine(on)
+  await start($)
+  await say($)
+  await spawn($, 'Explore')
+  expect(noPlan(await call($, { tool: 'Grep', pattern: 'a' }))).toEqual([])
+  await spawn($, 'builder')
+  await spawn($, 'builder')
+  expect(noPlan(await call($, { tool: 'Grep', pattern: 'b' }))).toHaveLength(1)
+  await $.turn.start({ turnId: 't2', text: 'planned now' } as never)
+  await say($)
+  await writePlan($)
+  await spawn($, 'builder')
+  expect(noPlan(await call($, { tool: 'Grep', pattern: 'c' }))).toEqual([])
+})
+
 // end
