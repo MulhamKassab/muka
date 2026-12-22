@@ -56,11 +56,11 @@ export const RULES: Rule[] = [
   },
   {
     id: 'large',
-    title: 'Large tasks: plan, then swarm',
+    title: 'Large tasks: plan, then build',
     when: 'large',
     check: 'A prompt that looks large, or Main saying "Size: L", brings these steps once per conversation; builders and reviewers are pointed at PLAN.md; a builder started on an L task with no plan brings one note per prompt.',
     text: [
-      '## Large tasks: plan, then swarm',
+      '## Large tasks: plan, then build',
       '',
       'A large task fails in two ways: pieces that do not fit together, and work lost when the context is compacted. `PLAN.md`, in the scratchpad, guards against both, so write it before anyone builds:',
       '',
@@ -5960,7 +5960,7 @@ const setSmart = async ($: EngineInterface, want: boolean): Promise<{ text: stri
   if (was !== want) {
     const note = want
       ? `Muka smart is now on. From now on, follow these coordination rules:\n\n${MUKA_RULES}`
-      : 'Muka smart is now off. The Muka coordination rules (task sizes, plan then swarm, helper models, stop rules, question rules) no longer apply in this chat; work as you normally would.'
+      : 'Muka smart is now off. The Muka coordination rules (task sizes, plan then build, helper models, stop rules, question rules) no longer apply in this chat; work as you normally would.'
     ctxSeen.notes += note.length
     await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: note }] } }).catch(() => undefined)
   }

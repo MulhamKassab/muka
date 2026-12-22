@@ -160,7 +160,7 @@ test('smart: the rules join each new conversation while on; switching tells the 
   expect(withRules.blocks[1]!.text).toBe(MUKA_CORE)
   expect(MUKA_CORE.length).toBeLessThan(MUKA_RULES.length - 400)
   expect(MUKA_CORE).toMatch(/## Large tasks\n\nFor an L task/)
-  expect(MUKA_LARGE).toMatch(/^## Large tasks: plan, then swarm[\s\S]*Keep PLAN\.md current/)
+  expect(MUKA_LARGE).toMatch(/^## Large tasks: plan, then build[\s\S]*Keep PLAN\.md current/)
   expect(MUKA_RULES).toMatch(/^These are the user's coordination rules, added by Muka/)
   expect(MUKA_RULES).toMatch(/## Size every task first/)
 

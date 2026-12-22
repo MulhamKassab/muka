@@ -80,7 +80,7 @@ const stepEngine = (on: On, sizes: string[] = []) =>
     return { turnId: e.turnId, index: e.index, answer: `Size: ${sizes.shift() ?? 'L'}`, toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
 
-const hasSteps = (ctx: string[]) => ctx.some(c => c.includes('## Large tasks: plan, then swarm'))
+const hasSteps = (ctx: string[]) => ctx.some(c => c.includes('## Large tasks: plan, then build'))
 
 test('O1: Main sizing a task L brings the full steps once, on its next tool result', async ($, on) => {
   engine(on)

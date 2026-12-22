@@ -25,7 +25,7 @@ The person pasted the short prompt from the README. Do these steps in order and 
 |---|---|
 | `/muka` | Status: what is on and off |
 | `/muka on` / `/muka off` | The side panel |
-| `/muka smart` / `/muka smart off` | The coordination rules (task sizes, plan then swarm, helper models, stop rules, question rules) |
+| `/muka smart` / `/muka smart off` | The coordination rules (task sizes, plan then build, helper models, stop rules, question rules) |
 | `/muka all on` / `/muka all off` | Panel and rules together |
 | `/muka setup` / `/muka setup undo` | Install or undo the agents, status line and settings |
 | `/muka budget 5` / `/muka budget off` | A spending cap per prompt (none by default) |

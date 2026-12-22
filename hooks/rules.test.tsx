@@ -57,7 +57,7 @@ test('the registry: ten rules, assembled into the full rules, the core and the l
   expect(MUKA_LARGE).toBe(largeText())
   expect(MUKA_RULES.startsWith(RULES_INTRO)).toBe(true)
   expect(MUKA_CORE).toContain(LARGE_SUMMARY)
-  expect(MUKA_CORE).not.toContain('## Large tasks: plan, then swarm')
+  expect(MUKA_CORE).not.toContain('## Large tasks: plan, then build')
   for (const id of ['models', 'context', 'recover']) expect(MUKA_CORE).toContain(RULES.find(r => r.id === id)!.text)
   // A small chat gets no more than it did before.
   expect(MUKA_CORE.length).toBeLessThanOrEqual(OLD_CORE_LENGTH)
@@ -241,7 +241,7 @@ test('/muka rules lists every rule with its state and checks; /muka rule rejects
   expect(list).toMatch(/^Muka rules \(on\); 9 of 10 switched on:/)
   expect(list).toMatch(/- ON  models: Models · checked: 0/)
   expect(list).toMatch(/- OFF recover: Recover · checked: 0/)
-  expect(list).toMatch(/- ON  large: Large tasks: plan, then swarm \(large prompts\) · checked: 0\n/)
+  expect(list).toMatch(/- ON  large: Large tasks: plan, then build \(large prompts\) · checked: 0\n/)
   expect(list).toMatch(/- ON  questions: Questions\n/)
   expect((await muka($, 'rule nope off')).text).toMatch(/^Muka has no rule nope\. The rules: size, large/)
   expect((await muka($, 'rule all off')).text).toMatch(/^Muka rules off: Size every task first, /)

@@ -144,7 +144,7 @@ test('a prompt that looks large brings the full large-task steps, once', async (
   const small = (await $.prompt.submit({ text: 'fix the typo in the header' } as never)) as { context?: string[] }
   expect(small.context ?? []).toEqual([])
   const big = (await $.prompt.submit({ text: 'start working on these one by one please' } as never)) as { context?: string[] }
-  expect(big.context!.some(c => /## Large tasks: plan, then swarm/.test(c))).toBe(true)
+  expect(big.context!.some(c => /## Large tasks: plan, then build/.test(c))).toBe(true)
   // Once per conversation.
   const again = (await $.prompt.submit({ text: 'refactor the whole project' } as never)) as { context?: string[] }
   expect(again.context ?? []).toEqual([])
@@ -169,10 +169,10 @@ test('a background-task notice is not your prompt: it brings no large-task steps
   ].join('\n')
   expect(looksLarge(notice)).toBe(true)
   const quiet = (await $.prompt.submit({ text: notice } as never)) as { context?: string[] }
-  expect((quiet.context ?? []).some(c => /## Large tasks: plan, then swarm/.test(c))).toBe(false)
+  expect((quiet.context ?? []).some(c => /## Large tasks: plan, then build/.test(c))).toBe(false)
   // Your own large prompt still gets the steps afterwards.
   const big = (await $.prompt.submit({ text: 'refactor the whole project' } as never)) as { context?: string[] }
-  expect(big.context!.some(c => /## Large tasks: plan, then swarm/.test(c))).toBe(true)
+  expect(big.context!.some(c => /## Large tasks: plan, then build/.test(c))).toBe(true)
 })
 
 test('looksLarge reads the size of a prompt', () => {
