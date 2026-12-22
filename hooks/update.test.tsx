@@ -235,6 +235,25 @@ test('with nothing to undo, or a record that names another place, nothing is cha
   expect(writes(log)).toEqual([])
 })
 
+test('an undo record whose backup folder is not one of Muka\'s is refused', async ($, on) => {
+  const { files, log } = engine(on, { diff: 'M\0README.md\0' })
+  await start($)
+  await muka($, 'update now')
+  const record = JSON.parse(files.get(LAST)!)
+  for (const backup of [`${HOME}/.claude/backups/muka-update-x/../../../elsewhere`, `${HOME}/elsewhere`]) {
+    files.set(LAST, JSON.stringify({ ...record, backup }))
+    log.length = 0
+    expect(await muka($, 'update undo')).toContain('unknown backup folder')
+    expect(writes(log)).toEqual([])
+  }
+})
+
+test('a check says that applying also replaces a change made here by hand', async ($, on) => {
+  engine(on, { diff: 'M\0README.md\0' })
+  await start($)
+  expect(await muka($, 'update')).toContain('a change you made here by hand is replaced too')
+})
+
 test('a git clone is only checked: nothing is written', async ($, on) => {
   const { log } = engine(on, { hasGit: true, diff: 'M\0README.md\0' })
   await start($)

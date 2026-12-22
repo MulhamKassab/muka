@@ -6816,7 +6816,7 @@ const checkText = (f: UpdateFound): string => {
     ...(isNewerHere(f)
       ? ['The installed copy is newer than GitHub, so Muka will not replace it.']
       : f.kind === 'folder'
-        ? ['To apply: /muka update now. What it replaces is backed up first, and /muka update undo puts it back.']
+        ? ['To apply: /muka update now. It makes these files the same as GitHub, so a change you made here by hand is replaced too. What it replaces is backed up first, and /muka update undo puts it back.']
         : manualSteps(f.kind, f.root)),
   ].join('\n')
 }
@@ -6900,7 +6900,8 @@ const undoUpdate = ($: EngineInterface) =>
     if (record.root !== d.root) return `The last update was of another copy (${record.root}), so nothing was changed.`
     // The record is a file on disk: its paths are checked like git's, all before the first write.
     for (const p of [...record.replaced, ...record.added, ...record.removed]) checkedPath(p)
-    if (!record.backup.startsWith(`${d.home}/.claude/backups/muka-update-`)) return 'The record of the last update names an unknown backup folder, so nothing was changed.'
+    const isOurBackup = typeof record.backup === 'string' && record.backup.startsWith(`${d.home}/.claude/backups/muka-update-`) && !record.backup.split('/').includes('..')
+    if (!isOurBackup) return 'The record of the last update names an unknown backup folder, so nothing was changed.'
     await copyFiles($, d, record.backup, d.root, [...record.replaced, ...record.removed])
     const stillThere: string[] = []
     for (const p of record.added) if (await $.fs.exists(`${d.root}/${p}`)) stillThere.push(p)
