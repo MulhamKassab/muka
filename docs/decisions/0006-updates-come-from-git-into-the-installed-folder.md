@@ -11,7 +11,7 @@
 
 Muka carried version 1.0.0 on every build, and the only way to update a copy was by hand. The copy in daily use is a plain folder (`~/.claude/mods/muka`), with no `.git` of its own, so `git pull` and `claude plugin update` do nothing for it. The repository is private. Whatever an update writes runs unsandboxed in every chat.
 
-The engine gives a plugin `$.process.run` and can read and write files. The Claude Code on this PC (2.1.322) offers no call to copy or remove a file.
+The engine gives a plugin `$.process.run` and can read and write files. The terminal Claude Code on this PC (2.1.322), which runs the tests, has no call to copy or remove a file; the desktop app's engine (2.1.354) has both. git does the copying and removing, so the same code runs on either.
 
 ## Options
 

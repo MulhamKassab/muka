@@ -5868,7 +5868,6 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
   return {
   text: [
     'Muka',
-    `- Version: ${version} (/muka version, /muka update)`,
     `- Panel: ${isOn ? 'on' : 'off'} (/muka on, /muka off)`,
     `- Smart rules: ${isSmart ? 'on' : 'off'} (/muka smart, /muka smart off)`,
     `- Rules switched on: ${RULES.length - rulesOff.length} of ${RULES.length} (/muka rules, /muka rule <id> on|off)`,
@@ -5893,6 +5892,7 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
     `- Budget: ${defaultBudget ? `${usd(defaultBudget)} per prompt` : 'none'} (/muka budget 5, /muka budget off)`,
     '- Both panel and rules at once: /muka all on, /muka all off',
     '- Setup: /muka setup installs the helper agents, the verify skill, the status line and the settings; /muka setup undo puts back what it replaced',
+    `- Version: ${version} (/muka version, /muka update)`,
     ...(stale.length > 0 ? [`- ${setupStaleLine(stale)}`] : []),
   ].join('\n'),
   }
@@ -6730,7 +6730,7 @@ const git = async ($: EngineInterface, d: UpdateDirs, argv: string[], opts: { ti
 
 /**
  * A git command for a backup, a restore or a removal: on an index of its own, byte for byte, with every
- * path taken as written. The engine copies and removes no files itself, so git does both.
+ * path taken as written. Older engines have no call to copy or remove a file, so git does both.
  */
 const fileGit = ($: EngineInterface, d: UpdateDirs, workTree: string, args: string[]) =>
   git($, d, gitArgv({ gitDir: d.gitDir, workTree }, '-c', 'core.autocrlf=false', '--literal-pathspecs', ...args), { index: `${d.gitDir}/backup-index` })
