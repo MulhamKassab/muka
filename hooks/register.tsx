@@ -50,42 +50,44 @@ export const RULES: Rule[] = [
       '',
       '- **S**: a few files and a clear change. Do it and test it yourself. No helpers.',
       '- **M**: needs research or reading many files. At most 3 helpers (see "Helpers"); you build.',
-      '- **L**: clearly over ~20 tool calls, splitting into independent pieces (different files or areas). The team, "Large tasks" below: at most 6 helpers, in waves of 3.',
+      '- **L**: clearly over ~20 tool calls, in several pieces. Plan first ("Large tasks" below); helpers only for a piece that can run on its own: at most 6, in waves of 3.',
       '- **Careful mode**: only when the user says so, or for production data, payments, or deleting data. As L, plus: the user approves PLAN.md before building, tests come first, the `checker` runs at the end.',
     ].join('\n'),
   },
   {
     id: 'large',
-    title: 'Large tasks: plan, then swarm',
+    title: 'Large tasks: plan, then build',
     when: 'large',
+    check: 'A prompt that looks large, or Main saying "Size: L", brings these steps once per conversation; builders and reviewers are pointed at PLAN.md; a builder started on an L task with no plan brings one note per prompt.',
     text: [
-      '## Large tasks: plan, then swarm',
+      '## Large tasks: plan, then build',
       '',
       'A large task fails in two ways: pieces that do not fit together, and work lost when the context is compacted. `PLAN.md`, in the scratchpad, guards against both, so write it before anyone builds:',
       '',
+      '- the goal and the limits that hold for every piece, in two or three lines;',
       '- the phases, one short line each (they become the progress bar);',
-      '- the pieces, each with: Goal / May touch / Must not touch / Done when / Test command / Model and effort;',
+      '- the pieces, each with: Goal / May touch / Must not touch / Needs (pieces that must land first) / Done when (a check that can fail, with its command) / Model and effort;',
       '- the shared interfaces between pieces, fixed before anyone builds;',
       '- a `Budget: $N` line only if the user gave a budget for this task (none by default).',
       '',
       'Consult the advisor once, on this plan: a wrong split is the costly mistake.',
       '',
-      'Where the code is unfamiliar, one or two `Explore` helpers map it first; ask them for locations and facts, not whole files. Then one `builder` per independent piece, at most 3 per wave and 6 in all, each on the model and effort its piece needs (see "Helpers") and briefed with its piece from PLAN.md; in parallel only when their files do not overlap. Two builders is usual, a third only when the pieces are truly separate. Shared files and the interfaces between pieces stay with you. A piece that itself splits into independent parts may be run by its builder as a sub-master (see "Sub-masters").',
+      'Where the code is unfamiliar, one or two `Explore` helpers map it first; ask them for locations and facts, not whole files. Then build piece by piece yourself, in the order the Needs lines give: one writer who holds the whole plan fits the pieces best, and a helper starts cold. Hand a piece to a `builder` only when it can run beside your own work: its own files, interfaces fixed, nothing it needs still open, and big enough (about 10+ tool calls) to pay for the cold start; at most 3 at once and 6 in all, each on the model and effort its piece needs (see "Helpers"). Shared files and the interfaces between pieces stay with you. Muka tells you what each builder changed and whether it ran a check, and when two helpers change one file. A piece that itself splits into independent parts may be run by its builder as a sub-master (see "Sub-masters").',
       '',
-      'The task is done when you have read each report and checked its diff, put the pieces together, run the full tests yourself, and had one review: the `reviewer` (opus, high) once on the finished whole, against the Done-when lines, with its findings fixed. The `checker` runs only if the user asks, or in careful mode.',
+      'The task is done when every Done-when check has run and passed, you have checked each builder\'s diff and run the full tests yourself, and had one review: the `reviewer` (opus, high) once on the finished whole, for correctness against the Done-when lines. Fix what it shows with evidence; there is no second round. The `checker` runs only if the user asks, or in careful mode.',
       '',
-      'Keep PLAN.md current (pieces done, decisions made): after a compaction it is what you work from.',
+      'Keep PLAN.md current (pieces done, decisions made): after a compaction Muka points you back to it.',
     ].join('\n'),
   },
   {
     id: 'helpers',
     title: 'Helpers: which, when, how many',
     when: 'always',
-    check: 'Over a cap (helpers per prompt, running at once, a thin brief, a long report) or a helper started while a finished one of its type holds the context: one note per prompt; with /muka caps hard on, a helper over a cap is refused.',
+    check: 'Over a cap (helpers per prompt, running at once, a thin brief, a long report) or a helper started while a finished one of its type holds the context: one note per prompt; with /muka caps hard on, a helper over a cap is refused. Two writers on one file bring one note per file, and a finished code-writing helper brings a receipt of what it changed and whether it checked it.',
     text: [
       '## Helpers: which, when, how many',
       '',
-      'Helpers cost about 4x the tokens of doing the work yourself, so they pay only for independent pieces that run at once, or big reading you need only the conclusion of. Muka holds the totals: S 0 helpers, M at most 3, L at most 6, in waves of at most 3. Load the muka:helpers skill before starting a helper. Follow Muka notes without replying.',
+      'A helper starts cold and reads what it needs again, so it costs several times what doing the work yourself does; it pays only for independent pieces that run at once, or big reading you need only the conclusion of. Muka holds the totals: S 0 helpers, M at most 3, L at most 6, in waves of at most 3. Load the muka:helpers skill before starting a helper. Follow Muka notes without replying.',
     ].join('\n'),
   },
   {
@@ -113,7 +115,7 @@ export const RULES: Rule[] = [
     id: 'verify',
     title: 'Verify before done',
     when: 'always',
-    check: 'A turn that changed files and ran no test, build, lint or app check is flagged in Alerts, and the next prompt carries a note.',
+    check: 'A turn that changed files (in the chat\'s folder or any git repository) and ran no test, build, lint or app check is flagged in Alerts, and the next prompt carries a note; with /muka hold on, Main\'s finish is held once when code files were left unchecked.',
     text: [
       '## Verify before done',
       '',
@@ -124,11 +126,11 @@ export const RULES: Rule[] = [
     id: 'context',
     title: 'Context',
     when: 'always',
-    check: 'At 50% full Main is told to finish the piece in hand and run /compact.',
+    check: 'At 50% full Main is told to finish the piece in hand, bring PLAN.md up to date and tell the user it is a clean point to compact; after a compaction it is told where the plan is and which helpers are still running.',
     text: [
       '## Context',
       '',
-      'A long context makes every step cost more: send big reading to a helper so only its conclusion comes back, and start an unrelated task in a fresh chat (/clear). At about 50% full, finish the piece in hand and run /compact (tell the user), then carry on: it is upkeep, not a reason to stop.',
+      'A long context makes every step cost more: send big reading to a helper so only its conclusion comes back, and start an unrelated task in a fresh chat (/clear). Compaction is upkeep, not a reason to stop: keep PLAN.md current so nothing is lost in one, and carry on after it. You cannot type /compact: when Muka says the context is filling, finish the piece in hand and tell the user in one line that it is a clean point for it.',
     ].join('\n'),
   },
   {
@@ -139,7 +141,7 @@ export const RULES: Rule[] = [
     text: [
       '## Recover',
       '',
-      'After two failed fixes of the same problem, stop patching: go back to the last good state (git restore / rewind) and try a different approach. What you cannot fix (a missing file, a failing credential or tool, a brief that contradicts the code), do not work around silently: say it in one line starting `Muka problem:` in your final message or report, and Muka raises it in Alerts.',
+      'After two failed fixes of the same problem, stop patching: go back to the last good state (git restore / rewind) and try a different approach. What you cannot fix (a missing file, a failing credential or tool, a brief that contradicts the code): say it in one line starting `Muka problem:` in your final message or report, and Muka raises it in Alerts.',
     ].join('\n'),
   },
   {
@@ -160,14 +162,14 @@ export const RULES: Rule[] = [
     text: [
       '## Updates while working',
       '',
-      'The user follows from a small panel and wants headlines. While you work, each update is one line: what you are starting, or what you found. Do not paste or retell what helpers said to you or to each other. The detail goes in the final message, result first.',
+      'The user follows from a small panel and wants headlines. While you work, each update is one line: what you are starting, or what you found. Do not paste or retell what helpers said. The detail goes in the final message, result first.',
     ].join('\n'),
   },
 ]
 
 /** What every chat gets in place of the large-task steps, which join only a prompt that looks large. */
 export const LARGE_SUMMARY =
-  '## Large tasks\n\nFor an L task: map unfamiliar code with `Explore`, write PLAN.md (phases, pieces with Goal / May touch / Must not touch / Done when / Test command, shared interfaces), one `builder` per independent piece (at most 3 per wave, 6 in all), fit and test it yourself, then one `reviewer`. Muka adds the full rule to a large prompt.'
+  '## Large tasks\n\nFor an L task: write PLAN.md, build piece by piece yourself (a `builder` only for a piece that can run beside you; at most 3 per wave, 6 in all), then one `reviewer`. Muka adds the full rule.'
 
 const ruleIsOn = (off: readonly string[], id: string): boolean => !off.includes(id)
 
@@ -372,6 +374,7 @@ const steer = atom({ plugin: 'muka', key: 'steer' } as const, [] as SteerNote[],
 const steerTo = atom({ plugin: 'muka', key: 'steerTo' } as const, 'main', { shape: 'steer-to-1' })
 const menuResult = atom({ plugin: 'muka', key: 'menuResult' } as const, '', { shape: 'menu-result-1' })
 const menuConfirm = atom({ plugin: 'muka', key: 'menuConfirm' } as const, { key: '', at: 0 }, { shape: 'menu-confirm-1' })
+const menuUpdate = atom({ plugin: 'muka', key: 'menuUpdate' } as const, '', { shape: 'menu-update-1' })
 
 // Whether Savvy mode (the panel) is on, and whether the delete guard is on.
 // Kept in $.store so they carry across sessions; re-read at each session.start
@@ -4245,7 +4248,7 @@ export const isScratchPath = (path: string): boolean => /\/temp\/|\/tmp\/|scratc
  */
 export const verifyEffect = (tool: string, args: Record<string, unknown>, root?: string): 'edit' | 'check' | undefined => {
   if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') {
-    // Only a change inside the project needs verifying: a scratch or temp file, or one outside the project root, does not.
+    // A scratch or temp file needs no verifying, nor one outside `root` (the caller leaves `root` out for a file in a git repository).
     const path = typeof args.file_path === 'string' ? args.file_path : typeof args.notebook_path === 'string' ? args.notebook_path : undefined
     if (path && (isScratchPath(path) || isOutside(path, root))) return undefined
     return 'edit'
@@ -4614,7 +4617,7 @@ export const handoffNote = (root?: string): string => {
 
 /** The note that asks Main to compact now. */
 export const compactNote = (percent: number | undefined): string =>
-  `Muka: ${percent !== undefined ? `the context is ${Math.round(percent)}% full and a` : 'a'} plan step just finished, a clean place to compact. Run /compact now (tell the user you are doing so), then carry on with the next step.`
+  `Muka: ${percent !== undefined ? `the context is ${Math.round(percent)}% full and a` : 'a'} plan step just finished. Bring PLAN.md up to date, tell the user in one line that this is a clean point for /compact, and carry on with the next step.`
 
 /** Main's conversation so far: turn time and steps, and when the hints last went. */
 const convo = { turnMs: 0, steps: 0, handoffHinted: false, compactHintAt: -Infinity }
@@ -4727,8 +4730,193 @@ export const looksLarge = (text: string): boolean => {
   return /\b(careful mode|from scratch|end[- ]to[- ]end|one by one|refactor|migrat(e|ion)|redesign|rewrite|re-?architect|implement (the|a|all)|build (the|a|an|all)|whole (app|project|codebase|system)|all of (these|them|it))\b/i.test(t)
 }
 
+/** The full steps for a task Main sized L itself (a short prompt that did not look large). */
+export const sizedLargeNote = (off: readonly string[] = []): string => `Muka: you sized this task L. The full steps from the coordination rules:\n\n${largeText(off)}`
+
 let largeSent = false
 let lastCtx = 0
+/**
+ * The PLAN.md Main last wrote or edited in this conversation, on a task not sized S or M.
+ * Muka cannot tell a new large task from the same one continued, so every line that names it says "if".
+ */
+let planPath: string | undefined
+/** The compaction note still waiting for Main, so a task sized S or M that follows can take the plan out of it. */
+let compactedQueued: { text: string; running: string } | undefined
+/** Compactions handled so far, so one that both paths see (session.compact, the context drop) is handled once. */
+let compactions = 0
+
+/** The plan to name now: none on a task sized S or M, which has nothing to do with it. */
+const planNow = (): string | undefined => (promptStats.size === 'S' || promptStats.size === 'M' ? undefined : planPath)
+
+/** Takes the plan out of a compaction note that Main has not read yet. */
+const dropQueuedPlan = (): void => {
+  if (!compactedQueued) return
+  const i = wasteState.pendingMain.indexOf(compactedQueued.text)
+  if (i >= 0) {
+    if (compactedQueued.running) wasteState.pendingMain[i] = compactedNote(undefined, compactedQueued.running)
+    else wasteState.pendingMain.splice(i, 1)
+  }
+  compactedQueued = undefined
+}
+
+/** The helpers still at work, by type and task, or ''. */
+const runningHelpers = (list: SubAgent[]): string =>
+  list
+    .filter(a => a.status === 'running' && a.type !== 'fork')
+    .map(a => `${a.type} ("${clip(clean(a.description), 60)}")`)
+    .join(', ')
+
+/** The large rule's note: a builder started before there is a plan. */
+export const NO_PLAN_NOTE =
+  'Muka: a builder started on a task you sized L, and Muka has seen no PLAN.md written for a large task in this conversation. Write it before the next one: pieces that do not fit together are the costly failure, and the plan fixes what each may touch and the interfaces between them.'
+
+/** Who changed each file in this prompt: path -> helper ids ('main' for Main). */
+const editors = new Map<string, Set<string>>()
+/** The files already reported as having two writers this prompt. */
+const collided = new Set<string>()
+
+/** Whether `id` is above `child` in the tree of helpers. */
+const isAbove = (list: SubAgent[], id: string, child: string): boolean => {
+  let p = list.find(a => a.id === child)?.parentId
+  for (let hop = 0; p !== undefined && hop < 10; hop++) {
+    if (p === id) return true
+    p = list.find(a => a.id === p)?.parentId
+  }
+  return false
+}
+
+/**
+ * The other writer of a file `by` ('main' or a helper id) has just changed,
+ * when the two were at work at once and so can overwrite each other: a helper
+ * still running, or one that finished after the helper `by` started. A helper
+ * that changes a file after another has finished (a fix after a review), one
+ * fitting the finished work of its own helper, and one that was woken again
+ * (its start time is its first, so nothing shows whether they overlapped) are not.
+ */
+export const otherWriter = (list: SubAgent[], earlier: ReadonlySet<string>, by: string): SubAgent | undefined => {
+  const me = by === 'main' ? undefined : list.find(a => a.id === by)
+  const overlapped = (a: SubAgent): boolean => me !== undefined && !me.wakes && !isAbove(list, by, a.id) && (a.endedAt ?? 0) > me.startedAt
+  return [...earlier]
+    .filter(id => id !== by && id !== 'main')
+    .map(id => list.find(a => a.id === id))
+    .find(a => a !== undefined && (a.status === 'running' || overlapped(a)))
+}
+
+/** Records a change to a file, and says so once when it has two writers. */
+const trackWriter = async ($: EngineInterface, agentId: string | undefined, who: string, path: string): Promise<void> => {
+  const key = wpath(path)
+  const by = agentId ?? 'main'
+  const earlier = editors.get(key) ?? new Set<string>()
+  const list = await read($, agents)
+  const other = ruleOn('helpers') && !collided.has(key) ? otherWriter(list, earlier, by) : undefined
+  editors.set(key, earlier.add(by))
+  if (!other) return
+  collided.add(key)
+  const name = baseName(path)
+  wasteState.pendingMain.push(
+    agentId === undefined
+      ? `Muka: you changed ${name} while ${other.type}, which changed it too, is still running. Two writers on one file overwrite each other: check that file's diff.`
+      : `Muka: two helpers at work at once changed ${name} (${other.type} "${clip(clean(other.description), 60)}" and ${who}). Two writers on one file overwrite each other: check that file's diff.`,
+  )
+  await ruleHit($, 'helpers', who, `two writers on ${name}: ${who} and ${other.type}`)
+}
+
+/** What each code-writing helper changed, and the check it ran since its last change. */
+const helperWork = new Map<string, { files: Set<string>; check?: { name: string; failed: boolean } }>()
+
+/** Keeps a helper's changed files and checks, for its receipt. */
+const trackWork = (agentId: string, effect: 'edit' | 'check', tool: string, args: Record<string, unknown>, path: string | undefined, failed: boolean): void => {
+  const work = helperWork.get(agentId)
+  if (effect === 'edit') {
+    if (path === undefined) return
+    helperWork.set(agentId, { files: (work?.files ?? new Set<string>()).add(slash(path)) })
+    return
+  }
+  if (!work) return
+  const name = typeof args.command === 'string' ? `\`${clip(clean(args.command), 80)}\`` : 'a look at the running app'
+  work.check = { name, failed }
+}
+
+/** Main's receipt for a helper that changed files: what Muka saw, not what the helper reported. */
+export const receiptNote = (who: string, files: string[], check?: { name: string; failed: boolean }): string => {
+  const named = files.slice(0, 5).map(baseName).join(', ')
+  const more = files.length > 5 ? ` and ${files.length - 5} more` : ''
+  const ran = check
+    ? `${check.name} ran after its last change${check.failed ? ' and failed' : ''}`
+    : 'no test, build or lint ran after its last change'
+  return `Muka: ${who} finished having changed ${plural(files.length, 'file')} (${named}${more}); ${ran}.`
+}
+
+/** The verify hold (/muka hold on|off; off by default): Main's finish is held once per prompt. */
+let verifyHold = false
+/** The files changed in this prompt that nothing has checked since. */
+const unchecked = new Set<string>()
+/** Whether this prompt has had its one hold. */
+let holdDone = false
+/** Writing that no test or build would check. */
+const DOC_FILE = /\.(md|mdx|txt|rst)$/i
+
+/** What Main reads when its finish is held. */
+export const holdText = (files: string[]): string => {
+  const named = files.slice(0, 5).map(baseName).join(', ')
+  const more = files.length > 5 ? ` and ${files.length - 5} more` : ''
+  return `Muka: hold before you finish. ${plural(files.length, 'code file')} changed in this task and nothing checked ${files.length === 1 ? 'it' : 'them'} after the last change: ${named}${more}. Run the checks that cover ${files.length === 1 ? 'it' : 'them'} now, or finish again and say what was not checked and why. This hold comes once per prompt.`
+}
+
+/** The line a code-writing helper gets when there is a plan. */
+export const planPieceLine = (plan: string): string =>
+  `Main's plan is at ${plan}. If your piece is in it, its Goal, May touch, Must not touch and Done when are there, and the shared interfaces between pieces are fixed in it: if one needs to change, report that up instead of changing it.`
+
+/** The line a reviewer or checker gets. */
+export const planReviewLine = (plan: string): string => `Main's plan is at ${plan}: if this work is in it, review it against each piece's Done-when lines there.`
+
+/** What the summary of a compaction is asked to keep. */
+export const compactKeepNote = (plan: string | undefined, running: string): string =>
+  `In the summary, keep ${[
+    ...(plan ? [`the path of the plan (${plan}) and which of its pieces are done and which are open`] : []),
+    ...(running ? [`which helpers are still running: ${running}`] : []),
+  ].join(', and ')}.`
+
+/** Main's note after a compaction. */
+export const compactedNote = (plan: string | undefined, running: string): string =>
+  `Muka: the context was compacted.${plan ? ` The last plan written in this conversation is at ${plan}: if you are still on that task, it records what is done and what is open, so read it before going on.` : ''}${running ? ` Still running: ${running}.` : ''}`
+
+/** What left the context with a compaction or a /clear is due again. */
+const contextGone = (): void => {
+  largeSent = false
+  sizingSent = false
+  budgetTold = undefined
+  modesSent.clear()
+  modeLoaded.clear()
+  decisionsSent.clear()
+  cacheSeen.compacted = true
+  // What was read is gone from the context, so reading it again is right.
+  wasteState.reads.clear()
+  // The tool results and notes are summarized away; the rules block stays.
+  resetCtx(true)
+  lastCtx = 0
+}
+
+/** After a compaction Main is told where the work stands. */
+const afterCompaction = async ($: EngineInterface): Promise<void> => {
+  compactions += 1
+  contextGone()
+  dropQueuedPlan()
+  if (!ruleOn('context') && !ruleOn('large')) return
+  const running = runningHelpers(await read($, agents))
+  const plan = planNow()
+  if (plan === undefined && !running) return
+  const text = compactedNote(plan, running)
+  wasteState.pendingMain.push(text)
+  if (plan !== undefined) compactedQueued = { text, running }
+}
+
+/** A /clear: the conversation is over, and so is everything Muka kept about its plan. */
+const afterClear = (): void => {
+  dropQueuedPlan()
+  planPath = undefined
+  contextGone()
+}
 /** Rule notes waiting for your next prompt (the verify rule's). */
 const pendingPrompt: string[] = []
 /** This prompt's tool calls by Main, and whether the size rule has asked for a size yet. */
@@ -5681,6 +5869,9 @@ export const levelOf = (list: SubAgent[], parentId: string | undefined): number 
   return level
 }
 
+/** What the wake guard depends on: a helper that has reported is not woken for a late result. */
+const WAIT_LINE = 'Before you report, wait for or stop every background command, timer and monitor you started: a helper that has reported is not woken for a late result.'
+
 /** The short version of the rules a helper gets with its brief, so it can act as a sub-master. */
 export const helperBrief = (level: number): string =>
   [
@@ -5689,7 +5880,18 @@ export const helperBrief = (level: number): string =>
     '- Name model and effort on every helper: Explore haiku/low; builder sonnet/medium; opus/high only for a bug that survived two fixes or an L review. After a real shortfall, raise the effort first, then the model.',
     '- Brief: the objective, the exact files, what is known, done-when, the output format. Report in at most 150 words: Changed / Tested / Open issues. Never ask the user: report a question up, and what you cannot fix as a `Muka problem:` line.',
     '- The same error twice: change the approach. Keep tool output small (Grep, line ranges) and updates to one headline.',
+    `- ${WAIT_LINE}`,
   ].join('\n')
+
+/** The reading helpers Muka's rules use: they get a brief of their own. */
+const BRIEFED_READERS = new Set(['Explore', 'researcher', 'reviewer', 'checker', 'Plan'])
+
+/** The three lines a reading helper gets with its brief. */
+export const READER_BRIEF = [
+  "Muka (the user's coordination rules): report once, in the length your instructions give, and keep each update to one headline line.",
+  WAIT_LINE,
+  'What you cannot fix or find goes on a line starting `Muka problem:`.',
+].join('\n')
 
 /**
  * The nudge for a filling context: once per climb past 50% (the context
@@ -5713,7 +5915,7 @@ export const contextNudgeAt = (
   }
   if ((opts.early ?? true) && percent >= 50 && !st.ctxEarly) {
     st.ctxEarly = true
-    return { stage: 50, text: `Muka: the context is ${pct}% full. Finish the piece in hand, then run /compact (tell the user you are doing so) and carry on: compacting is upkeep, not a reason to stop. Start an unrelated task in a fresh chat (/clear), and send big reading to a helper so only its conclusion comes back.` }
+    return { stage: 50, text: `Muka: the context is ${pct}% full. Finish the piece in hand, bring PLAN.md up to date, tell the user in one line that this is a clean point for /compact, and carry on: compaction is upkeep, not a reason to stop. Start an unrelated task in a fresh chat (/clear), and send big reading to a helper so only its conclusion comes back.` }
   }
   return undefined
 }
@@ -5800,7 +6002,7 @@ const setSmart = async ($: EngineInterface, want: boolean): Promise<{ text: stri
   if (was !== want) {
     const note = want
       ? `Muka smart is now on. From now on, follow these coordination rules:\n\n${MUKA_RULES}`
-      : 'Muka smart is now off. The Muka coordination rules (task sizes, plan then swarm, helper models, stop rules, question rules) no longer apply in this chat; work as you normally would.'
+      : 'Muka smart is now off. The Muka coordination rules (task sizes, plan then build, helper models, stop rules, question rules) no longer apply in this chat; work as you normally would.'
     ctxSeen.notes += note.length
     await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: note }] } }).catch(() => undefined)
   }
@@ -5863,6 +6065,7 @@ const setMotion = async ($: EngineInterface, want: boolean): Promise<void> => {
 const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
   // Setup's installed files, checked now: a stale one gets its own line.
   const stale = await checkSetup($).catch(() => [] as string[])
+  const version = await installedVersion($)
   return {
   text: [
     'Muka',
@@ -5874,6 +6077,7 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
     `- Pings: ${pingsOn ? 'on' : 'off'} (/muka ping on, /muka ping off)`,
     `- Task memory: ${memoryOn ? 'on' : 'off'} (/muka memory on|off, /muka memory, /muka memory search <words>, /muka memory clear)`,
     `- Webhook: ${webhookUrl ? `on, to ${maskWebhook(webhookUrl)}${webhookText ? ', with the words' : ''}` : 'off'} (/muka webhook <https address>, /muka webhook test, /muka webhook text on|off, /muka webhook off)`,
+    `- Verify hold: ${verifyHold ? 'on' : 'off'} (/muka hold on|off: Main's finish is held once when changed code was not checked)`,
     `- Wake guard: ${wakeGuardOn ? 'on' : 'off'} (/muka wakes on, /muka wakes off: a helper that has reported is not woken by work it left running)`,
     `- Motion: ${motionOn ? 'on' : 'off'} (/muka motion on, /muka motion off)`,
     `- Waste nudges: ${nudgesOn ? 'on' : 'off'} (/muka nudges on, /muka nudges off)`,
@@ -5881,7 +6085,7 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
     `- Output trimming: ${trimSentence(trimMode, trimLimit)} (/muka trim auto, /muka trim on, /muka trim off, /muka trim <chars>)`,
     `- Helper caps: ${capsHard ? 'hard (refused)' : 'soft (noted)'}; ${maxDepth === 0 ? 'no depth limit' : `depth ${maxDepth}`} (/muka caps, /muka caps hard on|off, /muka depth <n|off>)`,
     '- Context: /muka context (what filled Main\'s context: rules and notes, tool results by kind)',
-    '- Handoff: /muka handoff (Main writes .claude/handoff.md for a fresh chat); /muka compact (hint Main to /compact now)',
+    '- Handoff: /muka handoff (Main writes .claude/handoff.md for a fresh chat); /muka compact (Main brings PLAN.md up to date and says it is a clean point to /compact)',
     '- Menu: /muka menu opens the ☰ tab, a button for every command',
     '- Phone: /muka phone (which screens are attached, and opens the pane for the phone)',
     '- Phone app: /muka live on|off (status file for the Muka Phone web app)',
@@ -5890,6 +6094,7 @@ const mukaStatus = async ($: EngineInterface): Promise<{ text: string }> => {
     `- Budget: ${defaultBudget ? `${usd(defaultBudget)} per prompt` : 'none'} (/muka budget 5, /muka budget off)`,
     '- Both panel and rules at once: /muka all on, /muka all off',
     '- Setup: /muka setup installs the helper agents, the verify skill, the status line and the settings; /muka setup undo puts back what it replaced',
+    `- Version: ${version} (/muka version, /muka update)`,
     ...(stale.length > 0 ? [`- ${setupStaleLine(stale)}`] : []),
   ].join('\n'),
   }
@@ -6317,6 +6522,16 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
       text: `Muka webhook set: when a question waits 15 seconds or a long task finishes, an alert goes to ${maskWebhook(url)}. It says only that it happened (/muka webhook text on adds the project and the words). It has its own switch: /muka ping off does not stop it, /muka webhook off does. Try it: /muka webhook test.`,
     }
   }
+  if (words[0] === 'hold') {
+    if (words[1] !== 'on' && words[1] !== 'off') return { text: `Muka verify hold is ${verifyHold ? 'on' : 'off'}. Use /muka hold on or /muka hold off.` }
+    verifyHold = words[1] === 'on'
+    await $.store.set('verifyHold', verifyHold)
+    return {
+      text: verifyHold
+        ? `Muka verify hold on: when code files changed and nothing checked them, Main's finish is held once per prompt, to run the checks or say what was not checked.${ruleOn('verify') ? '' : ' It does nothing while the verify rule is off.'}`
+        : 'Muka verify hold off: an unverified finish is only flagged in Alerts and noted on the next prompt.',
+    }
+  }
   if (words[0] === 'wakes' || words[0] === 'wake') {
     if (words[1] !== undefined && words[1] !== 'on' && words[1] !== 'off') {
       return { text: `Muka wake guard is ${wakeGuardOn ? 'on' : 'off'}. Use /muka wakes on or /muka wakes off.` }
@@ -6495,7 +6710,7 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
   }
   if (words[0] === 'compact') {
     await sendToMany($, compactNote((await read($, main)).ctxPercent), { main: true, helpers: false })
-    return { text: 'Muka compact hint: Main is asked to run /compact at its next step.' }
+    return { text: 'Muka compact hint: at its next step Main is asked to bring PLAN.md up to date and tell you it is a clean point for /compact.' }
   }
   if (words[0] === 'phone') {
     let opened: { isPlaced: boolean; reason?: string } | undefined
@@ -6522,6 +6737,8 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
     return { text: `${want ? 'Muka on: the panel and the smart rules.' : 'Muka off: the panel and the smart rules.'} ${smart.text}` }
   }
   if (words[0] === 'setup') return words[1] === 'undo' ? undoSetup($) : runSetup($)
+  if (words[0] === 'version') return versionText($)
+  if (words[0] === 'update') return updateCommand($, words[1])
   if (words[0] === undefined || words[0] === 'status') return mukaStatus($)
   const arg = words[0]
   const wantOn = arg === 'on' ? true : arg === 'off' ? false : !isOn
@@ -6566,6 +6783,395 @@ const checkBudget = async ($: EngineInterface): Promise<void> => {
   await addNotice($, 'cost', 'Muka', `Budget ${next}%: ${usd(b.spent)} of ${usd(b.budget)}. Told ${plural(targets.length, 'agent')} to ${next === 100 ? 'stop starting helpers and report' : 'start wrapping up'}.`)
 }
 
+
+// ---------------------------------------------------------------------------
+// Versions and updates (/muka version, /muka update, the Menu's Updates group).
+// The new code comes from Muka's repository by git, into a bare git folder kept
+// outside the plugin, and is checked out over the installed copy. Nothing checks
+// on its own: the network is used only when you ask. The sign-in is git's: a
+// credential helper asks the GitHub CLI, and no token passes through Muka.
+// (docs/decisions/0006)
+
+/** Where updates come from. A constant on purpose: what it fetches runs in every chat. */
+export const UPDATE_URL = 'https://github.com/MulhamKassab/muka'
+export const UPDATE_BRANCH = 'main'
+const UPDATE_REF = 'refs/muka/installed'
+const UPDATE_LAST = 'muka-update-last.json'
+const FETCH_MS = 60_000
+const GIT_MS = 30_000
+
+/** The version a plugin.json says, when it says a dotted number. */
+export const versionFrom = (json: string): string | undefined => {
+  try {
+    const v = (JSON.parse(json) as { version?: unknown }).version
+    return typeof v === 'string' && /^\d+(\.\d+)*$/.test(v) ? v : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Above 0 when `a` is newer than `b`, below 0 when older. A missing part counts as 0. */
+export const compareVersions = (a: string, b: string): number => {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0)
+    if (d !== 0) return Math.sign(d)
+  }
+  return 0
+}
+
+export type InstallKind = 'folder' | 'clone' | 'cache'
+
+/** How Muka is installed: a copy Claude Code manages, a git clone, or a plain folder (the one Muka may write). */
+export const installKind = (root: string, hasGit: boolean): InstallKind =>
+  root.replace(/\\/g, '/').includes('/plugins/cache/') ? 'cache' : hasGit ? 'clone' : 'folder'
+
+/** The GitHub owner of an address, only when it is safe to put in a shell line. */
+export const ownerOf = (url: string): string | undefined =>
+  /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]+$/.exec(url)?.[1]
+
+/** git's credential helper: it asks the GitHub CLI for the owner's token and hands it to git, never to Muka. */
+export const credentialHelper = (owner: string): string => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner)) throw new Error('the repository owner is not a safe name')
+  return `!f() { test "$1" = get || exit 0; t=$(gh auth token --user ${owner} 2>/dev/null || gh auth token 2>/dev/null); test -n "$t" || exit 0; echo username=${owner}; echo "password=$t"; }; f`
+}
+
+/** A git command line on the update's own git folder, over `workTree` when given, signed in by `helper` when given. */
+export const gitArgv = (o: { gitDir: string; workTree?: string; helper?: string }, ...args: string[]): string[] => [
+  'git',
+  // The empty helper first: it drops the helpers git already had, so no other account is tried.
+  ...(o.helper ? ['-c', 'credential.helper=', '-c', `credential.helper=${o.helper}`] : []),
+  '--git-dir',
+  o.gitDir,
+  ...(o.workTree ? ['--work-tree', o.workTree] : []),
+  ...args,
+]
+
+/** A path git named that stays inside the plugin folder. */
+export const safePath = (p: string): boolean =>
+  p !== '' && !/^([\\/]|[A-Za-z]:)/.test(p) && !p.split(/[\\/]/).includes('..')
+
+const checkedPath = (p: string): string => {
+  if (!safePath(p)) throw new Error(`git named a file outside the plugin folder (${clip(p, 80)}), so nothing was changed`)
+  return p
+}
+
+export type FileDiff = { status: string; path: string }
+
+/** `diff-files --name-status -z`: status, NUL, path, NUL. M differs, D is missing here. */
+export const parseDiff = (z: string): FileDiff[] => {
+  const parts = z.split('\0')
+  const out: FileDiff[] = []
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ status: parts[i]!.trim().slice(0, 1), path: checkedPath(parts[i + 1]!) })
+  return out
+}
+
+/** The changelog's lines for the versions above `version`, newest first, at most `max`. */
+export const changelogSince = (changelog: string, version: string, max = 12): string[] => {
+  const out: string[] = []
+  let isAbove = false
+  for (const line of changelog.split(/\r?\n/)) {
+    const head = /^## +(\d+(?:\.\d+)*)/.exec(line)
+    if (head) isAbove = compareVersions(head[1]!, version) > 0
+    if (isAbove && line.trim() !== '') out.push(line.trimEnd())
+  }
+  return out.slice(0, max)
+}
+
+type UpdateDirs = { home: string; root: string; gitDir: string }
+type UpdateFound = UpdateDirs & {
+  kind: InstallKind
+  sha: string
+  installed: string
+  remote: string
+  /** Files that differ here (M) or are missing here (D). */
+  diffs: FileDiff[]
+  /** Files the repository deleted since the last update, still here. */
+  gone: string[]
+  changes: string[]
+}
+type UpdateRecord = {
+  at: number
+  root: string
+  backup: string
+  from: string
+  to: string
+  previousRef?: string
+  replaced: string[]
+  added: string[]
+  removed: string[]
+  /** Set once every file is in place; an update that stopped part way has none. */
+  doneAt?: number
+  undoneAt?: number
+}
+
+let isUpdating = false
+/** The version this running copy loaded with, read once. */
+let runningVersion: string | undefined
+
+const installedVersion = async ($: EngineInterface): Promise<string> => {
+  try {
+    return versionFrom(String(await $.fs.read(`${$.plugin.root.replace(/\\/g, '/')}/.claude-plugin/plugin.json`))) ?? 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
+
+const shownVersion = async ($: EngineInterface): Promise<string> => {
+  if (runningVersion === undefined) {
+    const v = await installedVersion($)
+    if (v === 'unknown') return v
+    runningVersion = v
+  }
+  return runningVersion
+}
+
+/** Runs one git command; `ok` false leaves the exit code to the caller. Run from your home folder, so nothing in a project decides what runs. */
+const git = async ($: EngineInterface, d: UpdateDirs, argv: string[], opts: { timeoutMs?: number; mayFail?: boolean; index?: string } = {}) => {
+  const r = await $.process.run(argv, {
+    cwd: d.home,
+    env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', NoDefaultCurrentDirectoryInExePath: '1', ...(opts.index ? { GIT_INDEX_FILE: opts.index } : {}) },
+    timeoutMs: opts.timeoutMs ?? GIT_MS,
+  })
+  if (r.exitCode !== 0 && !opts.mayFail) {
+    const why = r.stderr.trim().split(/\r?\n/).slice(0, 3).join(' ')
+    const verb = argv.find(a => /^(init|fetch|rev-parse|read-tree|update-index|diff-files|diff|show|checkout-index|update-ref|add|rm)$/.test(a)) ?? 'command'
+    throw new Error(`git ${verb} failed: ${clip(why || `exit code ${r.exitCode}`, 300)}`)
+  }
+  return r
+}
+
+/**
+ * A git command for a backup, a restore or a removal: on an index of its own, byte for byte, with every
+ * path taken as written. Older engines have no call to copy or remove a file, so git does both.
+ */
+const fileGit = ($: EngineInterface, d: UpdateDirs, workTree: string, args: string[]) =>
+  git($, d, gitArgv({ gitDir: d.gitDir, workTree }, '-c', 'core.autocrlf=false', '--literal-pathspecs', ...args), { index: `${d.gitDir}/backup-index` })
+
+/** Puts `paths` of the folder `workTree` into the backup index. */
+const holdFiles = async ($: EngineInterface, d: UpdateDirs, workTree: string, paths: string[]) => {
+  await fileGit($, d, workTree, ['read-tree', '--empty'])
+  await fileGit($, d, workTree, ['add', '-f', '--', ...paths])
+}
+
+const copyFiles = async ($: EngineInterface, d: UpdateDirs, from: string, to: string, paths: string[]) => {
+  if (paths.length === 0) return
+  await holdFiles($, d, from, paths)
+  await fileGit($, d, to, ['checkout-index', '-f', '-a'])
+}
+
+const removeFiles = async ($: EngineInterface, d: UpdateDirs, workTree: string, paths: string[]) => {
+  if (paths.length === 0) return
+  await holdFiles($, d, workTree, paths)
+  await fileGit($, d, workTree, ['rm', '-f', '-q', '--', ...paths])
+}
+
+const updateDirs = async ($: EngineInterface): Promise<UpdateDirs> => {
+  const home = await homeDir($)
+  if (!home) throw new Error('could not find your home folder (USERPROFILE or HOME)')
+  return { home, root: $.plugin.root.replace(/\\/g, '/').replace(/\/+$/, ''), gitDir: `${home}/.claude/muka/update/repo.git` }
+}
+
+/** Fetches the repository and compares it with the installed files. Writes only in the update's git folder. */
+const lookForUpdate = async ($: EngineInterface): Promise<UpdateFound> => {
+  const d = await updateDirs($)
+  const bare = { gitDir: d.gitDir }
+  const tree = { gitDir: d.gitDir, workTree: d.root }
+  const owner = ownerOf(UPDATE_URL)
+  if (!owner) throw new Error('the repository address is not one Muka trusts')
+  if (!(await $.fs.exists(`${d.gitDir}/HEAD`))) await git($, d, ['git', 'init', '--bare', '--quiet', d.gitDir])
+  await git($, d, gitArgv({ ...bare, helper: credentialHelper(owner) }, 'fetch', '--depth', '1', '--no-tags', '--quiet', UPDATE_URL, UPDATE_BRANCH), { timeoutMs: FETCH_MS })
+  const sha = (await git($, d, gitArgv(bare, 'rev-parse', 'FETCH_HEAD'))).stdout.trim()
+  if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new Error('git gave no commit to compare with')
+  await git($, d, gitArgv(tree, 'read-tree', sha))
+  await git($, d, gitArgv(tree, 'update-index', '-q', '--refresh'))
+  const diffs = parseDiff((await git($, d, gitArgv(tree, 'diff-files', '--name-status', '-z'))).stdout)
+  const remote = versionFrom((await git($, d, gitArgv(bare, 'show', `${sha}:.claude-plugin/plugin.json`))).stdout)
+  if (!remote) throw new Error('the repository has no version number to compare with')
+  const installed = await installedVersion($)
+  const log = await git($, d, gitArgv(bare, 'show', `${sha}:CHANGELOG.md`), { mayFail: true })
+  const changes = log.exitCode === 0 ? changelogSince(log.stdout, installed === 'unknown' ? '0' : installed) : []
+  const gone: string[] = []
+  const had = await git($, d, gitArgv(bare, 'rev-parse', '--verify', '--quiet', UPDATE_REF), { mayFail: true })
+  if (had.exitCode === 0) {
+    const names = (await git($, d, gitArgv(bare, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=D', UPDATE_REF, sha))).stdout
+    for (const p of names.split('\0').filter(Boolean).map(checkedPath)) if (await $.fs.exists(`${d.root}/${p}`)) gone.push(p)
+  }
+  const kind = installKind(d.root, await $.fs.exists(`${d.root}/.git`))
+  // A folder that already matches is recorded, so a later update knows what the repository has since deleted.
+  if (kind === 'folder' && diffs.length === 0 && gone.length === 0) await git($, d, gitArgv(bare, 'update-ref', UPDATE_REF, sha))
+  return { ...d, kind, sha, installed, remote, diffs, gone, changes }
+}
+
+/** The steps for a copy Muka does not write into. */
+const manualSteps = (kind: InstallKind, root: string): string[] =>
+  kind === 'clone'
+    ? [`This copy is a git clone, so Muka does not write into it. Run: git -C "${root}" pull`, 'Then type /reload-plugins.']
+    : [
+        'Claude Code manages this copy, so Muka does not write into it. Run these:',
+        '1. git pull, in your clone of the repository',
+        '2. claude plugin marketplace update muka',
+        '3. claude plugin update muka@muka',
+        '4. /reload-plugins',
+      ]
+
+const isNewerHere = (f: UpdateFound) => f.installed !== 'unknown' && compareVersions(f.installed, f.remote) > 0
+const differing = (f: UpdateFound): string[] => [...f.diffs.map(d => d.path), ...f.gone]
+
+/** What a check says. */
+const checkText = (f: UpdateFound): string => {
+  const files = differing(f)
+  if (files.length === 0) return `Muka is up to date: version ${f.installed}, the same files as GitHub.`
+  return [
+    `${plural(files.length, 'file')} ${files.length === 1 ? 'differs' : 'differ'} from GitHub: ${files.slice(0, 8).join(', ')}${files.length > 8 ? ` and ${files.length - 8} more` : ''}.`,
+    `Installed version ${f.installed}, GitHub version ${f.remote}.`,
+    ...(f.changes.length > 0 ? ['', 'What changed:', ...f.changes, ''] : []),
+    ...(isNewerHere(f)
+      ? ['The installed copy is newer than GitHub, so Muka will not replace it.']
+      : f.kind === 'folder'
+        ? ['To apply: /muka update now. It makes these files the same as GitHub, so a change you made here by hand is replaced too. What it replaces is backed up first, and /muka update undo puts it back.']
+        : manualSteps(f.kind, f.root)),
+  ].join('\n')
+}
+
+/** The record of the last update, when there is one that can be read. */
+const lastUpdate = async ($: EngineInterface, file: string): Promise<UpdateRecord | undefined> => {
+  try {
+    if (!(await $.fs.exists(file))) return undefined
+    const r = JSON.parse(String(await $.fs.read(file))) as Partial<UpdateRecord> | null
+    const lists = [r?.replaced, r?.added, r?.removed]
+    const isRecord = r !== null && typeof r === 'object' && typeof r.root === 'string' && typeof r.backup === 'string' && lists.every(l => Array.isArray(l) && l.every(p => typeof p === 'string'))
+    return isRecord ? (r as UpdateRecord) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Why nothing could be done, and how to do it by hand. */
+const updateFailed = (what: string, err: unknown): string =>
+  [
+    `Muka could not ${what}: ${clip(err instanceof Error ? err.message : String(err), 400)}`,
+    'Check that git is installed (https://git-scm.com). The repository is private, so git also needs your GitHub sign-in: run gh auth login, then try again.',
+    `By hand: git clone ${UPDATE_URL} (or git pull in your clone), then follow its INSTALL.md.`,
+  ].join('\n')
+
+/** One update at a time, and every failure said. */
+const oneUpdate = async (what: string, run: () => Promise<string>): Promise<{ text: string }> => {
+  if (isUpdating) return { text: 'Muka is already busy with an update. Try again when it has finished.' }
+  isUpdating = true
+  try {
+    return { text: await run() }
+  } catch (err) {
+    return { text: updateFailed(what, err) }
+  } finally {
+    isUpdating = false
+  }
+}
+
+const checkUpdate = ($: EngineInterface) =>
+  oneUpdate('check for updates', async () => {
+    await update($, menuUpdate, () => '')
+    const f = await lookForUpdate($)
+    if (f.kind === 'folder' && differing(f).length > 0 && !isNewerHere(f)) await update($, menuUpdate, () => f.remote)
+    return checkText(f)
+  })
+
+const applyUpdate = ($: EngineInterface) =>
+  oneUpdate('update', async () => {
+    const f = await lookForUpdate($)
+    const files = differing(f)
+    if (files.length === 0 || f.kind !== 'folder' || isNewerHere(f)) return checkText(f)
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const claude = `${f.home}/.claude`
+    const lastFile = `${claude}/backups/${UPDATE_LAST}`
+    // An update that stopped part way holds the only copy of the files it was replacing. A second one
+    // would back up a mix of old and new and take its place, so the first is undone before another starts.
+    const prior = await lastUpdate($, lastFile)
+    if (prior && prior.root === f.root && prior.doneAt === undefined && prior.undoneAt === undefined) {
+      return [
+        'The last update stopped part way and has not been undone, so Muka will not start another one over it.',
+        `Run /muka update undo first: it puts back what that update was replacing (saved in ${prior.backup}). Then update again.`,
+        `If that backup is gone, delete ${lastFile} and update again.`,
+      ].join('\n')
+    }
+    const had = await git($, f, gitArgv({ gitDir: f.gitDir }, 'rev-parse', '--verify', '--quiet', UPDATE_REF), { mayFail: true })
+    const record: UpdateRecord = {
+      at: Date.now(),
+      root: f.root,
+      backup: `${claude}/backups/muka-update-${stamp}`,
+      from: f.installed,
+      to: f.remote,
+      ...(had.exitCode === 0 ? { previousRef: had.stdout.trim() } : {}),
+      replaced: f.diffs.filter(d => d.status !== 'D').map(d => d.path),
+      added: f.diffs.filter(d => d.status === 'D').map(d => d.path),
+      removed: f.gone,
+    }
+    // Every backup and the record are written before the first file is changed, so a half-done update can be undone.
+    const recordText = `${JSON.stringify(record, null, 2)}\n`
+    // Writing this first also makes the backup folder, which git needs to be there.
+    await $.fs.write(`${record.backup}/muka-update-record.json`, recordText)
+    await copyFiles($, f, f.root, record.backup, [...record.replaced, ...record.removed])
+    await $.fs.write(lastFile, recordText)
+    try {
+      await removeFiles($, f, f.root, record.removed)
+      await git($, f, gitArgv({ gitDir: f.gitDir, workTree: f.root }, 'checkout-index', '-f', '-a'))
+    } catch (err) {
+      return `The update stopped part way: ${clip(err instanceof Error ? err.message : String(err), 400)}\nWhat it was replacing is saved in ${record.backup}. Run /muka update undo to put it back.`
+    }
+    // The files are in place. The ref only tells a later check what the repository has since deleted, and
+    // the record is marked done so that an undo knows the whole update landed.
+    await git($, f, gitArgv({ gitDir: f.gitDir }, 'update-ref', UPDATE_REF, f.sha), { mayFail: true }).catch(() => undefined)
+    await Promise.resolve($.fs.write(lastFile, `${JSON.stringify({ ...record, doneAt: Date.now() }, null, 2)}\n`)).catch(() => undefined)
+    await update($, menuUpdate, () => '')
+    return [
+      `Muka updated from ${record.from} to ${record.to}: ${record.replaced.length} replaced, ${record.added.length} added, ${record.removed.length} removed.`,
+      `What it replaced is saved in ${record.backup}. /muka update undo puts it back.`,
+      'Type /reload-plugins to load the new version.',
+    ].join('\n')
+  })
+
+const undoUpdate = ($: EngineInterface) =>
+  oneUpdate('undo the update', async () => {
+    const d = await updateDirs($)
+    const last = `${d.home}/.claude/backups/${UPDATE_LAST}`
+    const record = await lastUpdate($, last)
+    if (!record) return 'There is no update to undo.'
+    if (record.undoneAt !== undefined) return 'The last update was already undone.'
+    if (record.root !== d.root) return `The last update was of another copy (${record.root}), so nothing was changed.`
+    // The record is a file on disk: its paths are checked like git's, all before the first write.
+    for (const p of [...record.replaced, ...record.added, ...record.removed]) checkedPath(p)
+    const isOurBackup = typeof record.backup === 'string' && record.backup.startsWith(`${d.home}/.claude/backups/muka-update-`) && !record.backup.split('/').includes('..')
+    if (!isOurBackup) return 'The record of the last update names an unknown backup folder, so nothing was changed.'
+    // A finished update that something else has since replaced (a later install by hand): putting its old
+    // files back would leave two versions mixed.
+    if (record.doneAt !== undefined) {
+      const now = await installedVersion($)
+      if (now !== record.to) return `The installed copy is now version ${now}, not the ${record.to} that update installed, so undoing it would mix two versions. Nothing was changed.`
+    }
+    await copyFiles($, d, record.backup, d.root, [...record.replaced, ...record.removed])
+    const stillThere: string[] = []
+    for (const p of record.added) if (await $.fs.exists(`${d.root}/${p}`)) stillThere.push(p)
+    await removeFiles($, d, d.root, stillThere)
+    await $.fs.write(last, `${JSON.stringify({ ...record, undoneAt: Date.now() }, null, 2)}\n`)
+    const bare = { gitDir: d.gitDir }
+    const ref = record.previousRef && /^[0-9a-f]{40,64}$/.test(record.previousRef) ? ['update-ref', UPDATE_REF, record.previousRef] : ['update-ref', '-d', UPDATE_REF]
+    await git($, d, gitArgv(bare, ...ref), { mayFail: true }).catch(() => undefined)
+    return `Update undone: the files are back to version ${record.from}. Type /reload-plugins to load them.`
+  })
+
+/** /muka version */
+const versionText = async ($: EngineInterface): Promise<{ text: string }> => ({
+  text: `Muka ${await installedVersion($)}. To look for a newer one: /muka update`,
+})
+
+/** /muka update [now | undo]. It takes no address: updates come from UPDATE_URL only. */
+const updateCommand = async ($: EngineInterface, word: string | undefined): Promise<{ text: string }> => {
+  if (word === undefined) return checkUpdate($)
+  if (word === 'now') return applyUpdate($)
+  if (word === 'undo') return undoUpdate($)
+  return { text: 'Use /muka update to check, /muka update now to apply, or /muka update undo to put the files back.' }
+}
 
 // ---------------------------------------------------------------------------
 // The Approved clip: when you approve a permission prompt (or allow a delete
@@ -7013,6 +7619,7 @@ export const register: Register = on => {
     memoryOn = (await $.store.get('memory').catch(() => undefined)) === true
     motionOn = (await $.store.get('motion')) !== false
     nudgesOn = (await $.store.get('nudges')) !== false
+    verifyHold = (await $.store.get('verifyHold').catch(() => undefined)) === true
     modelGuardOn = (await $.store.get('models')) === true
     trimMode = trimModeOf(await $.store.get('trim').catch(() => undefined))
     capsHard = (await $.store.get('capsHard').catch(() => undefined)) === true
@@ -7041,6 +7648,13 @@ export const register: Register = on => {
     updateNoted = false
     verifyFlagged = false
     largeSent = false
+    planPath = undefined
+    compactedQueued = undefined
+    unchecked.clear()
+    holdDone = false
+    helperWork.clear()
+    editors.clear()
+    collided.clear()
     sizingSent = false
     reuseNoted.clear()
     capNoted.clear()
@@ -7321,7 +7935,15 @@ ${largeText(rulesOff)}`)
           call = { ...call, prompt: `${e.prompt}
 
 ${helperBrief(levelOf(list, e.parentAgentId))}` }
+        } else if (BRIEFED_READERS.has(e.subagentType)) {
+          call = { ...call, prompt: `${e.prompt}\n\n${READER_BRIEF}` }
         }
+      }
+      // The plan Main wrote: a builder reads its piece there, a reviewer the Done-when lines.
+      const plan = planNow()
+      if (ruleOn('large') && plan !== undefined && e.subagentType !== 'fork') {
+        const line = /reviewer|checker/i.test(e.subagentType) ? planReviewLine(plan) : READERS.has(e.subagentType) ? undefined : planPieceLine(plan)
+        if (line) call = { ...call, prompt: `${call.prompt}\n\n${line}` }
       }
       // The modes switched on: a helper that writes code gets one line per mode, whatever the rules say.
       if (modesOn.length > 0 && !READERS.has(e.subagentType) && e.subagentType !== 'fork') {
@@ -7411,6 +8033,12 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
             capNoted.add('brief')
             await tellStarter($, e.parentAgentId, starter, THIN_BRIEF_NOTE)
             await ruleHit($, 'helpers', starter, `${agent.type} started on a thin brief`)
+          }
+          // large: a builder on a task sized L with no plan written (once per prompt).
+          if (ruleOn('large') && e.subagentType === 'builder' && e.parentAgentId === undefined && promptStats.size === 'L' && planPath === undefined && !capNoted.has('plan')) {
+            capNoted.add('plan')
+            await tellStarter($, undefined, starter, NO_PLAN_NOTE)
+            await ruleHit($, 'large', 'Main', 'a builder started on a task sized L with no PLAN.md')
           }
           // size: a helper beyond what the size allows (Main's own, once per prompt).
           if (e.parentAgentId === undefined) {
@@ -7652,13 +8280,19 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         // The guard lists its own blocks, and so does the hold on a file that enforces a record.
         if (!ran.deny.startsWith(GUARD_DENY) && !ran.deny.startsWith(HOLD_DENY) && !ran.deny.startsWith(MODEL_STOP)) await addNotice($, 'denied', who, `${label} was denied: ${ran.deny}`)
       } else if (ran.isError === true) {
+        if (e.agentId !== undefined && verifyEffect(e.tool, args) === 'check') trackWork(e.agentId, 'check', e.tool, args, undefined, true)
         await markStep($, e.agentId, e.tool_use_id, 'error')
         await addNotice($, 'error', who, `${label} failed`)
       } else {
         const path = str(args.file_path) ?? str(args.notebook_path)
         // Did this prompt's last file change get tested, built or looked at?
-        const effect = verifyEffect(e.tool, args, projectRoot)
+        // A file in any git repository counts too: a chat often starts in an empty folder beside the projects it edits.
+        const inRepo = path !== undefined && !isScratchPath(path) && isOutside(path, projectRoot) && (await rootOf($, dirOf(path))) !== undefined
+        const effect = verifyEffect(e.tool, args, inRepo ? undefined : projectRoot)
         if (effect) {
+          if (effect === 'check') unchecked.clear()
+          else if (path !== undefined) unchecked.add(slash(path))
+          if (e.agentId !== undefined) trackWork(e.agentId, effect, e.tool, args, path, false)
           const before = (await read($, main)).verify
           const after = nextVerify(before, effect)
           if (after !== before) {
@@ -7668,6 +8302,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
         if (path && (e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit')) {
           await recordChange($, path, who, e.tool, args)
+          if (!isScratchPath(path)) await trackWriter($, e.agentId, who, path)
           if (isOutside(path, projectRoot)) await addNotice($, 'outside', who, `${e.tool} ${path} is outside the project folder`)
         }
         // Modes: an interface file edited before the mode's skill was loaded.
@@ -7676,8 +8311,10 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
         // Architecture mode: the project's decision log, and a structural change to answer at the end of the turn.
         if (modesOn.includes('architecture')) await trackDecisions($, e.tool, args, path).catch(() => undefined)
-        // A PLAN.md with a "Budget: $N" line sets this prompt's budget.
+        // Main's PLAN.md is remembered; a "Budget: $N" line in one sets this prompt's budget.
         if (path && baseName(path).toLowerCase() === 'plan.md' && (e.tool === 'Write' || e.tool === 'Edit')) {
+          // Not on a task sized S or M: a later small task must not be pointed at a plan it has nothing to do with.
+          if (e.agentId === undefined && promptStats.size !== 'S' && promptStats.size !== 'M') planPath = slash(path)
           const n = planBudget(String(args.content ?? args.new_string ?? ''))
           if (n !== undefined) await update($, main, m => ({ ...m, promptBudget: n }))
         }
@@ -7694,7 +8331,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
               if (compactDue(before, plan, pct, at, convo.compactHintAt)) {
                 convo.compactHintAt = at
                 wasteState.pendingMain.push(compactNote(pct))
-                await addNotice($, 'waste', 'Main', `plan step done at ${Math.round(pct ?? 0)}% context: told to /compact`)
+                await addNotice($, 'waste', 'Main', `plan step done at ${Math.round(pct ?? 0)}% context: told it is a clean point to compact`)
               }
             }
             await refreshStatus($)
@@ -7769,6 +8406,14 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     // next tool call), anything else that does not fit is told once per session.
     const sizeLearned = async (size: Size): Promise<void> => {
       promptStats.size = size
+      // A task sized S or M has nothing to do with an earlier plan: a compaction note still waiting loses it.
+      // The plan itself is kept, for the large task that may go on after it.
+      if (size !== 'L') dropQueuedPlan()
+      // Sized L on a prompt that did not look large: the full steps, once per conversation, on Main's next tool result.
+      if (size === 'L' && ruleOn('large') && !largeSent) {
+        largeSent = true
+        wasteState.pendingMain.push(sizedLargeNote(rulesOff))
+      }
       const raw = (e as { model?: unknown }).model
       const model = typeof raw === 'string' && raw ? raw : (await read($, main)).model
       const fit = ruleOn('models') && !modelStay ? modelFit(size, model) : undefined
@@ -7881,6 +8526,10 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       // A new prompt from you: drop the finished subagents and the files list, keep any
       // subagent still running; the notices stay until cleared.
       await update($, agents, list => list.filter(a => a.status === 'running'))
+      // Who wrote what: only the helpers still at work carry over.
+      const stillRunning = new Set((await read($, agents)).map(a => a.id))
+      for (const [key, ids] of editors) editors.set(key, new Set([...ids].filter(id => stillRunning.has(id))))
+      collided.clear()
       await update($, changes, () => [])
       await update($, selected, () => '')
       await update($, activity, () => [])
@@ -7890,6 +8539,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       sizeAsked = false
       updateNoted = false
       verifyFlagged = false
+      unchecked.clear()
+      holdDone = false
       reuseNoted.clear()
       capNoted.clear()
       modeNoted.clear()
@@ -7946,6 +8597,12 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
       } catch {
         // Best effort.
+      }
+      // The helpers rule: what Muka saw a code-writing helper change and check.
+      const work = helperWork.get(e.agentId)
+      helperWork.delete(e.agentId)
+      if (agent && work && status === 'done' && ruleOn('helpers') && !READERS.has(agent.type) && agent.type !== 'fork') {
+        wasteState.pendingMain.push(receiptNote(`${agent.type} ("${clip(clean(agent.description), 60)}")`, [...work.files], work.check))
       }
       // The recover rule: what the helper could not fix, said on a `Muka problem:` line of its report.
       if (agent && e.reason === 'answer') await raiseProblems($, agent.type, e.answer, false).catch(() => undefined)
@@ -8083,6 +8740,58 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     return done
   })
 
+  // The main conversation compacting: the summary is asked to keep where the work stands, and Main is told after.
+  on('session.compact', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
+    let call = e
+    try {
+      if (ruleOn('context') || ruleOn('large')) {
+        const running = runningHelpers(await read($, agents))
+        if (planPath !== undefined || running) call = { ...e, instructions: [e.instructions, compactKeepNote(planPath, running)].filter(Boolean).join('\n\n') }
+      }
+    } catch {
+      // Best effort: the compaction runs as asked.
+    }
+    const before = compactions
+    const result = await next(call)
+    try {
+      // A precompute installs nothing, and a skip leaves the conversation as it was.
+      if (e.trigger !== 'precompute' && (result as { skip?: string }).skip === undefined && compactions === before) await afterCompaction($)
+    } catch {
+      // Best effort.
+    }
+    return result
+  }).catch(($, e, next) => next(e))
+
+  // A /clear ends the conversation and no session.start follows it: its plan goes with it.
+  on('session.end', async ($, e, next) => {
+    try {
+      if (e.reason === 'clear') afterClear()
+    } catch {
+      // Best effort: the session ends as it would have.
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // The verify hold (/muka hold on): Main may not finish on unchecked code without being told once.
+  on('classic.Stop', async ($, e, next) => {
+    const stopped = await next(e)
+    try {
+      // stop_hook_active: this stop already follows a hook's block, so holding it again could loop.
+      if (stopped.block === undefined && !e.stop_hook_active && verifyHold && ruleOn('verify') && !holdDone) {
+        const code = [...unchecked].filter(p => !DOC_FILE.test(p))
+        if (code.length > 0 && !(await read($, agents)).some(a => a.status === 'running')) {
+          holdDone = true
+          await ruleHit($, 'verify', 'Main', `finish held once: ${plural(code.length, 'code file')} changed and not checked`)
+          return { ...stopped, block: holdText(code) }
+        }
+      }
+    } catch {
+      // Best effort: the turn ends as it would have.
+    }
+    return stopped
+  }).catch(($, e, next) => next(e))
+
   on('session.measure', async ($, e, next) => {
     const measured = await next(e)
     const ctx = e.context
@@ -8098,19 +8807,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
     await checkBudget($).catch(() => undefined)
     // A big drop in context is a compaction: the large-task steps may be gone with it.
     if (ctx.percent !== undefined) {
-      if (lastCtx - ctx.percent >= 25) {
-        // Compacted: what was read is gone from the context, so reading it again is right.
-        largeSent = false
-        sizingSent = false
-        budgetTold = undefined
-        modesSent.clear()
-        modeLoaded.clear()
-        decisionsSent.clear()
-        cacheSeen.compacted = true
-        wasteState.reads.clear()
-        // The tool results and notes are summarized away; the rules block stays.
-        resetCtx(true)
-      }
+      // The fallback for a compaction session.compact did not see (that path leaves lastCtx at 0).
+      if (lastCtx - ctx.percent >= 25) await afterCompaction($).catch(() => undefined)
       lastCtx = ctx.percent
     }
     // A filling context: Main hears about it on its next tool result (at 50%
@@ -8120,7 +8818,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       const nudge = contextNudgeAt(wasteState, ctx.percent, { early, late: nudgesOn })
       if (nudge) {
         wasteState.pendingMain.push(nudge.text)
-        if (nudge.stage === 50) await ruleHit($, 'context', 'Main', `context ${Math.round(ctx.percent ?? 0)}% full: told to finish the piece and /compact`)
+        if (nudge.stage === 50) await ruleHit($, 'context', 'Main', `context ${Math.round(ctx.percent ?? 0)}% full: told to finish the piece and bring PLAN.md up to date`)
         else await addNotice($, 'waste', 'Main', `context ${Math.round(ctx.percent ?? 0)}% full`).catch(() => undefined)
       }
     }
@@ -8373,6 +9071,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       const toast = (text: string) => Promise.resolve($.ui.toast(text)).catch(() => undefined)
       const result = await read($, menuResult)
       const waiting = await read($, menuConfirm)
+      const offered = await read($, menuUpdate)
+      const running = await shownVersion($)
       const nowMs = await clockNow($)
       const switchBtn = (key: string, label: string, isOnNow: boolean, run: () => Promise<unknown>) => (
         <Button key={`menu-${key}`} label={`${label}: ${isOnNow ? 'on' : 'off'}`} variant={isOnNow ? 'primary' : 'secondary'} onPress={async () => { await run(); await redraw() }} />
@@ -8489,8 +9189,13 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
           sure('setup-undo', 'Setup undo', 'setup undo'),
           info_('webhook-test', 'Send test alert', 'webhook test'),
         ]),
+        group(`Updates · Muka ${running}`, [
+          info_('update-check', 'Check for updates', 'update'),
+          // Offered once a check found a newer copy that Muka may write.
+          ...(offered === '' ? [] : [sure('update-now', `Update to ${offered}`, 'update now')]),
+        ]),
         <Text bold>Result</Text>,
-        result === '' ? <Text dimColor>The Info and Tools buttons print here.</Text> : <Markdown text={result.replace(/\n/g, '  \n')} />,
+        result === '' ? <Text dimColor>The Info, Tools and Updates buttons print here.</Text> : <Markdown text={result.replace(/\n/g, '  \n')} />,
         result === '' ? <Text> </Text> : <Button key="menu-clear" label="Clear" onPress={() => update($, menuResult, () => '')} />,
       ])
     }

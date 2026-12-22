@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { DESIGN_CHECK_NOTE, MODES, MUKA_CORE, modeBrief, modeOffNote, modeOffStub, modesNote } from './register'
+import { DESIGN_CHECK_NOTE, MODES, MUKA_CORE, modeBrief, modeOffNote, modeOffStub, modesNote, READER_BRIEF } from './register'
 
 /** A brief that is not thin: the objective, the files, what is known, done-when, the output format. */
 const BRIEF = 'Write the mailer in src/mailer.ts and its tests in src/mailer.test.ts. Known: the queue in src/queue.ts already works. Done when the tests pass. Reply with Changed, Tested and Open issues in at most 150 words.'
@@ -180,7 +180,8 @@ test('modeBrief reaches a builder, not an Explore or a fork; it is independent o
   expect(seen.prompts[0]!.endsWith(`\n\n${modeBrief(['design', 'architecture'])}`)).toBe(true)
   // The sub-master brief comes first.
   expect(seen.prompts[0]!.indexOf('Muka (the')).toBeLessThan(seen.prompts[0]!.indexOf('Muka modes:'))
-  expect(seen.prompts[1]).toBe(BRIEF)
+  // An Explore gets the reader brief, never a mode line; a fork gets nothing.
+  expect(seen.prompts[1]).toBe(`${BRIEF}\n\n${READER_BRIEF}`)
   expect(seen.prompts[2]).toBe(BRIEF)
   // Smart off: the brief still goes; no modes: nothing.
   await muka($, 'smart off')

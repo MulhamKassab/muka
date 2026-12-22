@@ -25,18 +25,21 @@ The person pasted the short prompt from the README. Do these steps in order and 
 |---|---|
 | `/muka` | Status: what is on and off |
 | `/muka on` / `/muka off` | The side panel |
-| `/muka smart` / `/muka smart off` | The coordination rules (task sizes, plan then swarm, helper models, stop rules, question rules) |
+| `/muka smart` / `/muka smart off` | The coordination rules (task sizes, plan then build, helper models, stop rules, question rules) |
 | `/muka all on` / `/muka all off` | Panel and rules together |
 | `/muka setup` / `/muka setup undo` | Install or undo the agents, status line and settings |
 | `/muka budget 5` / `/muka budget off` | A spending cap per prompt (none by default) |
 | `/muka guard on` / `/muka guard off` | Ask before shell commands delete files (off by default) |
 | `/muka ping on` / `/muka ping off` | Sound, notification and phone push (on by default) |
-| `/muka webhook <https address>` / `/muka webhook test` / `/muka webhook off` | Alerts to an address you choose (an ntfy topic, a Discord or Slack webhook) when a question waits or a long task finishes (off by default; the only thing Muka sends over the network) |
+| `/muka webhook <https address>` / `/muka webhook test` / `/muka webhook off` | Alerts to an address you choose (an ntfy topic, a Discord or Slack webhook) when a question waits or a long task finishes (off by default) |
 | `/muka decisions` / `/muka decisions <folder>` | The decision records Architecture mode keeps in a project's `docs/decisions` folder, and which are due for a second look |
 | `/muka memory on` / `/muka memory off` | Task memory: a later prompt about the same thing gets a short note naming the files an earlier one used (off by default) |
 | `/muka wakes on` / `/muka wakes off` | The wake guard: a helper that has reported is not woken again by work it left running (on by default) |
+| `/muka hold on` / `/muka hold off` | The verify hold: Main's finish is held once when changed code was not checked (off by default) |
 | `/muka recap` | Today's finished prompts |
 | `/muka report` | Efficiency over the last week, with suggestions |
+| `/muka version` | The installed version |
+| `/muka update` / `/muka update now` / `/muka update undo` | Compare the installed copy with GitHub; apply what changed, after a backup; put the files back |
 | `/muka rea` / `/muka rea setup` / `/muka rea doctor` | REA, Reverse Engineer Anything: status, install or update, checks |
 | `/muka nudges on` / `/muka nudges off` | Waste nudges to the agent (on by default) |
 | `/muka models on` / `/muka models off` | The helper model guard (off by default) |

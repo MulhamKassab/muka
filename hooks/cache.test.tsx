@@ -134,19 +134,19 @@ test('the audit report: unused plugins, the most used, the way to turn one off',
   expect(auditReport([], counts, 3)).toMatch(/no enabled plugins found/)
 })
 
-test('the tuned rule texts: the helper table with its exact counts, the brief under 900 characters', () => {
+test('the tuned rule texts: the helper table with its exact counts, the brief under 1100 characters', () => {
   const text = (id: string) => RULES.find(r => r.id === id)!.text
   expect(text('size')).toContain('- **M**: needs research or reading many files. At most 3 helpers (see "Helpers"); you build.')
   expect(text('size')).toMatch(/\*\*S\*\*: .*No helpers\./)
-  expect(text('size')).toContain('at most 6 helpers, in waves of 3')
+  expect(text('size')).toContain('at most 6, in waves of 3')
   const helpers = text('helpers')
   expect(helpers.startsWith('## Helpers: which, when, how many')).toBe(true)
   expect(RULES.find(r => r.id === 'helpers')!.title).toBe('Helpers: which, when, how many')
   // The core keeps the hard numbers and points at the skill; the full table lives in the muka:helpers skill.
   for (const line of [
-    'Helpers cost about 4x the tokens of doing the work yourself',
+    'A helper starts cold and reads what it needs again, so it costs several times what doing the work yourself does',
     'S 0 helpers, M at most 3, L at most 6, in waves of at most 3',
-    'so they pay only for independent pieces that run at once, or big reading you need only the conclusion of',
+    'it pays only for independent pieces that run at once, or big reading you need only the conclusion of',
         'Load the muka:helpers skill before starting a helper.',
   ]) expect(helpers).toContain(line)
   expect(text('models')).toContain("Name `model` and `effort` on every Agent call (the user's explicit instruction")
@@ -156,13 +156,13 @@ test('the tuned rule texts: the helper table with its exact counts, the brief un
   expect(text('submasters')).toContain('only for an L piece whose parts have their own files: at most 2, and at most two levels below the master unless the user lifts the limit; else it does the piece itself')
   expect(text('submasters')).toContain('150 words')
   expect(text('submasters')).toContain("to keep the master's context small")
-  expect(text('large')).toContain('at most 3 per wave and 6 in all')
+  expect(text('large')).toContain('at most 3 at once and 6 in all')
   expect(text('large')).toContain('`reviewer` (opus, high) once')
   expect(text('verify')).toContain('the `verify` skill')
   expect(text('verify')).toContain('targeted tests while working, then the full suite, build, linter and the app')
   expect(RULES.find(r => r.id === 'helpers')!.when).toBe('always')
   const brief = helperBrief(2)
-  expect(brief.length).toBeLessThan(900)
+  expect(brief.length).toBeLessThan(1100)
   expect(brief).toContain('SendMessage')
   expect(brief).toContain('at most 2, and at most two levels below the master')
   expect(brief).toContain('Explore haiku/low; builder sonnet/medium; opus/high only for a bug that survived two fixes')

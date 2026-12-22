@@ -14,6 +14,7 @@ import {
   nextDepth,
   nextTrimMode,
   THIN_BRIEF_NOTE,
+  READER_BRIEF,
   totalCap,
   effortNote,
   trimModeOf,
@@ -604,7 +605,9 @@ test('a size letter at the end of the text so far is not read yet ("Size: Small"
   await streamed($, 'claude-sonnet-5-5', async () => {
     for (let i = 0; i < 3; i++) second.push(...(await notes($)))
   })
-  expect(second).toEqual([])
+  // No size note; the full large-task steps come once, for a task Main sized L itself.
+  expect(second).toHaveLength(1)
+  expect(second[0]).toContain('you sized this task L. The full steps')
   expect((await muka($, 'caps')).text).toContain('for a task sized L')
 })
 
@@ -744,10 +747,10 @@ test('the researcher reads and writes its findings: its brief goes as written, a
   await $.turn.start({ turnId: 'a', text: 'go' } as never)
   const ask = 'Read the docs of the three queue libraries we shortlisted, compare what each promises about delivery and what it costs to run, save the comparison and report the conclusion.'
   await spawn($, 'researcher', { prompt: ask, model: 'sonnet' })
-  // It starts no helpers and writes no code: no sub-master rules and no mode lines ride on its brief.
-  expect(prompts.at(-1)).toBe(ask)
+  // It starts no helpers and writes no code: the short reader brief, no sub-master rules, no mode lines.
+  expect(prompts.at(-1)).toBe(`${ask}\n\n${READER_BRIEF}`)
   expect(await notes($)).toEqual([])
   await spawn($, 'researcher', { prompt: 'compare the queues', model: 'sonnet' })
-  expect(prompts.at(-1)).toBe('compare the queues')
+  expect(prompts.at(-1)).toBe(`compare the queues\n\n${READER_BRIEF}`)
   expect(await notes($)).toContain(THIN_BRIEF_NOTE)
 })

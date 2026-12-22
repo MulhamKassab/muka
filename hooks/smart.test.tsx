@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { actualSize, contextNudge, efficiencyReport, guardModel, helperBrief, levelOf, agentConsole, looksLarge, modelTag, newWasteState, sizeIn, sizingNote, WASTE_BIG, wasteCheck } from './register'
+import { actualSize, contextNudge, efficiencyReport, guardModel, helperBrief, levelOf, agentConsole, looksLarge, modelTag, READER_BRIEF, newWasteState, sizeIn, sizingNote, WASTE_BIG, wasteCheck } from './register'
 import type { LogEntry, SubAgent } from '../types'
 
 type Body = Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>
@@ -53,7 +53,7 @@ test('waste catchers: a re-read of an unchanged file, a retry loop, a huge resul
 
 test('the context nudge comes once per climb past 70% (and the context rule once at 50%)', () => {
   const st = newWasteState()
-  expect(contextNudge(st, 50)).toMatch(/50% full\. Finish the piece in hand, then run \/compact/)
+  expect(contextNudge(st, 50)).toMatch(/50% full\. Finish the piece in hand, bring PLAN\.md up to date/)
   expect(contextNudge(st, 72)).toMatch(/72% full/)
   expect(contextNudge(st, 80)).toBeUndefined()
   // Compacted, then filling again: told again.
@@ -144,7 +144,7 @@ test('a prompt that looks large brings the full large-task steps, once', async (
   const small = (await $.prompt.submit({ text: 'fix the typo in the header' } as never)) as { context?: string[] }
   expect(small.context ?? []).toEqual([])
   const big = (await $.prompt.submit({ text: 'start working on these one by one please' } as never)) as { context?: string[] }
-  expect(big.context!.some(c => /## Large tasks: plan, then swarm/.test(c))).toBe(true)
+  expect(big.context!.some(c => /## Large tasks: plan, then build/.test(c))).toBe(true)
   // Once per conversation.
   const again = (await $.prompt.submit({ text: 'refactor the whole project' } as never)) as { context?: string[] }
   expect(again.context ?? []).toEqual([])
@@ -169,10 +169,10 @@ test('a background-task notice is not your prompt: it brings no large-task steps
   ].join('\n')
   expect(looksLarge(notice)).toBe(true)
   const quiet = (await $.prompt.submit({ text: notice } as never)) as { context?: string[] }
-  expect((quiet.context ?? []).some(c => /## Large tasks: plan, then swarm/.test(c))).toBe(false)
+  expect((quiet.context ?? []).some(c => /## Large tasks: plan, then build/.test(c))).toBe(false)
   // Your own large prompt still gets the steps afterwards.
   const big = (await $.prompt.submit({ text: 'refactor the whole project' } as never)) as { context?: string[] }
-  expect(big.context!.some(c => /## Large tasks: plan, then swarm/.test(c))).toBe(true)
+  expect(big.context!.some(c => /## Large tasks: plan, then build/.test(c))).toBe(true)
 })
 
 test('looksLarge reads the size of a prompt', () => {
@@ -233,7 +233,7 @@ test('every helper is a sub-master, with a short brief', () => {
   expect(levelOf(list, 'b3')).toBe(4)
   expect(helperBrief(3)).toMatch(/You are a sub-master/)
   expect(helperBrief(3)).toMatch(/opus\/high only for a bug that survived two fixes/)
-  expect(helperBrief(1).length).toBeLessThan(900)
+  expect(helperBrief(1).length).toBeLessThan(1100)
 })
 
 test('a helper gets the brief with its prompt, and a helper past the depth limit still starts while the caps are soft', async ($, on) => {
@@ -248,7 +248,7 @@ test('a helper gets the brief with its prompt, and a helper past the depth limit
   await $.agent.spawn({ subagentType: 'builder', description: 'Piece A', prompt: 'do A' } as never)
   expect(prompts[0]).toMatch(/^do A\n\nMuka \(the user's coordination rules\), for this helper \(level 1/)
   await $.agent.spawn({ subagentType: 'Explore', description: 'Scout', prompt: 'look', parentAgentId: 'agent-1' } as never)
-  expect(prompts[1]).toBe('look')
+  expect(prompts[1]).toBe(`look\n\n${READER_BRIEF}`)
   await $.agent.spawn({ subagentType: 'builder', description: 'Part', prompt: 'do part', parentAgentId: 'agent-1' } as never)
   const deep = (await $.agent.spawn({ subagentType: 'builder', description: 'Deeper', prompt: 'x', parentAgentId: 'agent-3' } as never)) as { deny?: string }
   expect(deep.deny).toBeUndefined()

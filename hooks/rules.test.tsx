@@ -57,7 +57,7 @@ test('the registry: ten rules, assembled into the full rules, the core and the l
   expect(MUKA_LARGE).toBe(largeText())
   expect(MUKA_RULES.startsWith(RULES_INTRO)).toBe(true)
   expect(MUKA_CORE).toContain(LARGE_SUMMARY)
-  expect(MUKA_CORE).not.toContain('## Large tasks: plan, then swarm')
+  expect(MUKA_CORE).not.toContain('## Large tasks: plan, then build')
   for (const id of ['models', 'context', 'recover']) expect(MUKA_CORE).toContain(RULES.find(r => r.id === id)!.text)
   // A small chat gets no more than it did before.
   expect(MUKA_CORE.length).toBeLessThanOrEqual(OLD_CORE_LENGTH)
@@ -87,11 +87,11 @@ test('the new rule texts say what the rule controller asks', () => {
   expect(text('models')).toContain('`opus`/`high` only for an L review or a bug that survived two fixes')
   expect(text('models')).toContain('`sonnet`/`medium` building')
   expect(text('models')).toContain('`haiku`/`low` reading')
-  expect(text('context')).toMatch(/50% full, finish the piece in hand and run \/compact \(tell the user\)/)
+  expect(text('context')).toMatch(/Compaction is upkeep, not a reason to stop[\s\S]*You cannot type \/compact/)
   expect(text('context')).toMatch(/fresh chat \(\/clear\)/)
   expect(text('recover')).toMatch(/two failed fixes of the same problem, stop patching: go back to the last good state \(git restore \/ rewind\)/)
   // The rules Muka checks say how.
-  expect(RULES.filter(r => r.check).map(r => r.id)).toEqual(['size', 'helpers', 'models', 'verify', 'context', 'recover', 'updates'])
+  expect(RULES.filter(r => r.check).map(r => r.id)).toEqual(['size', 'large', 'helpers', 'models', 'verify', 'context', 'recover', 'updates'])
 })
 
 test('a rule switched off is left out of the core, the full rules and the large steps', () => {
@@ -113,7 +113,7 @@ test('the context rule: once at 50% with the /compact wording, the 70% nudge kep
   expect(contextNudgeAt(st, 45)).toBeUndefined()
   const early = contextNudgeAt(st, 52)!
   expect(early.stage).toBe(50)
-  expect(early.text).toMatch(/52% full\. Finish the piece in hand, then run \/compact/)
+  expect(early.text).toMatch(/52% full\. Finish the piece in hand, bring PLAN\.md up to date/)
   expect(contextNudgeAt(st, 58)).toBeUndefined()
   expect(contextNudgeAt(st, 71)!.stage).toBe(70)
   // Rule off: only the 70% nudge.
@@ -153,7 +153,7 @@ test('the rules card: a row per rule, ON/OFF, and checked counts', () => {
   expect(c.source).toContain('CHECKED · 3')
   expect(c.source.match(/>ON<\/text>/g)).toHaveLength(9)
   expect(c.source.match(/>OFF<\/text>/g)).toHaveLength(1)
-  expect(c.source.match(/checked: \d/g)).toHaveLength(7)
+  expect(c.source.match(/checked: \d/g)).toHaveLength(8)
   // Strict XML: no double quote inside an attribute value, nothing unescaped.
   expect(c.source).not.toMatch(/="[^"]*"[^\s/>]/)
   expect(c.source).not.toMatch(/&(?!amp;|lt;|gt;|quot;|apos;|#)/)
@@ -241,7 +241,7 @@ test('/muka rules lists every rule with its state and checks; /muka rule rejects
   expect(list).toMatch(/^Muka rules \(on\); 9 of 10 switched on:/)
   expect(list).toMatch(/- ON  models: Models · checked: 0/)
   expect(list).toMatch(/- OFF recover: Recover · checked: 0/)
-  expect(list).toMatch(/- ON  large: Large tasks: plan, then swarm \(large prompts\)\n/)
+  expect(list).toMatch(/- ON  large: Large tasks: plan, then build \(large prompts\) · checked: 0\n/)
   expect(list).toMatch(/- ON  questions: Questions\n/)
   expect((await muka($, 'rule nope off')).text).toMatch(/^Muka has no rule nope\. The rules: size, large/)
   expect((await muka($, 'rule all off')).text).toMatch(/^Muka rules off: Size every task first, /)
@@ -282,7 +282,7 @@ test('context: at 50% Main hears the /compact note on its next result; off, it w
   engine(on)
   await start($)
   await $.session.measure({ context: { tokens: 100_000, window: 200_000, percent: 52 }, rateLimits: [], changed: ['context'] } as never)
-  expect(ctxOf(await $.tool.call({ tool: 'Read', file_path: 'C:\\work\\a.ts' } as never)).some(c => /52% full\. Finish the piece in hand, then run \/compact/.test(c))).toBe(true)
+  expect(ctxOf(await $.tool.call({ tool: 'Read', file_path: 'C:\\work\\a.ts' } as never)).some(c => /52% full\. Finish the piece in hand, bring PLAN\.md up to date/.test(c))).toBe(true)
   expect((await muka($, 'rules')).text).toMatch(/context: Context · checked: 1/)
   // Compacted, the rule off: nothing at 55%.
   await muka($, 'rule context off')
