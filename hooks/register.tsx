@@ -8323,7 +8323,8 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
   on('classic.Stop', async ($, e, next) => {
     const stopped = await next(e)
     try {
-      if (stopped.block === undefined && verifyHold && ruleOn('verify') && !holdDone) {
+      // stop_hook_active: this stop already follows a hook's block, so holding it again could loop.
+      if (stopped.block === undefined && !e.stop_hook_active && verifyHold && ruleOn('verify') && !holdDone) {
         const code = [...unchecked].filter(p => !DOC_FILE.test(p))
         if (code.length > 0 && !(await read($, agents)).some(a => a.status === 'running')) {
           holdDone = true

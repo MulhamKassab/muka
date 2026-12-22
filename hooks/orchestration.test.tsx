@@ -275,4 +275,13 @@ test('O9: checked code, documents, a running helper and the verify rule off hold
   expect((await stop($)).block).toBeDefined()
 })
 
+test('O9: a stop that already follows a hook\'s block is never held', async ($, on) => {
+  engine(on, { store: { verifyHold: true } })
+  await start($)
+  await edit($, 'C:\\work\\a.ts')
+  expect((await stop($, true)).block).toBeUndefined()
+  // The one hold is still there for a fresh stop.
+  expect((await stop($)).block).toBeDefined()
+})
+
 // end
