@@ -182,4 +182,32 @@ test('O8: a builder on a task sized L with no plan brings one note per prompt', 
   expect(noPlan(await call($, { tool: 'Grep', pattern: 'c' }))).toEqual([])
 })
 
+const writers = (ctx: string[]) => ctx.filter(c => c.includes('Two writers on one file'))
+const stopHelper = ($: Engine, agentId: string) => $.turn.complete({ answer: 'done', durationMs: 1000, isAborted: false, turnId: agentId, reason: 'answer', agentId } as never)
+
+test('O5: two helpers on one file is said once; Main fitting a finished helper\'s file is not', async ($, on) => {
+  engine(on)
+  await start($)
+  await spawn($, 'builder', 'first')
+  await spawn($, 'builder', 'second')
+  await edit($, 'C:\\work\\a.ts', 'agent-1')
+  await edit($, 'C:\\work\\a.ts', 'agent-1')
+  await edit($, 'C:\\work\\a.ts', 'agent-2')
+  await edit($, 'C:\\work\\a.ts', 'agent-2')
+  const told = writers(await call($, { tool: 'Grep', pattern: 'a' }))
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain('two helpers changed a.ts')
+  // Main changes a file a running helper changed.
+  await edit($, 'C:\\work\\b.ts', 'agent-1')
+  await edit($, 'C:\\work\\b.ts')
+  const mine = writers(await call($, { tool: 'Grep', pattern: 'b' }))
+  expect(mine).toHaveLength(1)
+  expect(mine[0]).toContain('still running')
+  // Finished: fitting its work is normal.
+  await edit($, 'C:\\work\\c.ts', 'agent-2')
+  await stopHelper($, 'agent-2')
+  await edit($, 'C:\\work\\c.ts')
+  expect(writers(await call($, { tool: 'Grep', pattern: 'c' }))).toEqual([])
+})
+
 // end

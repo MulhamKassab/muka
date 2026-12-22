@@ -4748,6 +4748,51 @@ const runningHelpers = (list: SubAgent[]): string =>
 export const NO_PLAN_NOTE =
   'Muka: a builder started on a task you sized L, and no PLAN.md has been written in this conversation. Write it before the next one: pieces that do not fit together are the costly failure, and the plan fixes what each may touch and the interfaces between them.'
 
+/** Who changed each file in this prompt: path -> helper ids ('main' for Main). */
+const editors = new Map<string, Set<string>>()
+/** The files already reported as having two writers this prompt. */
+const collided = new Set<string>()
+
+/** Whether `id` is above `child` in the tree of helpers. */
+const isAbove = (list: SubAgent[], id: string, child: string): boolean => {
+  let p = list.find(a => a.id === child)?.parentId
+  for (let hop = 0; p !== undefined && hop < 10; hop++) {
+    if (p === id) return true
+    p = list.find(a => a.id === p)?.parentId
+  }
+  return false
+}
+
+/**
+ * The other writer of a file `by` ('main' or a helper id) has just changed,
+ * when the two can overwrite each other: another helper, or for Main a helper
+ * still running. A helper fitting the finished work of its own helper is not.
+ */
+export const otherWriter = (list: SubAgent[], earlier: ReadonlySet<string>, by: string): SubAgent | undefined =>
+  [...earlier]
+    .filter(id => id !== by && id !== 'main')
+    .map(id => list.find(a => a.id === id))
+    .find(a => a !== undefined && (a.status === 'running' || (by !== 'main' && !isAbove(list, by, a.id))))
+
+/** Records a change to a file, and says so once when it has two writers. */
+const trackWriter = async ($: EngineInterface, agentId: string | undefined, who: string, path: string): Promise<void> => {
+  const key = wpath(path)
+  const by = agentId ?? 'main'
+  const earlier = editors.get(key) ?? new Set<string>()
+  const list = await read($, agents)
+  const other = ruleOn('helpers') && !collided.has(key) ? otherWriter(list, earlier, by) : undefined
+  editors.set(key, earlier.add(by))
+  if (!other) return
+  collided.add(key)
+  const name = baseName(path)
+  wasteState.pendingMain.push(
+    agentId === undefined
+      ? `Muka: you changed ${name} while ${other.type}, which changed it too, is still running. Two writers on one file overwrite each other: check that file's diff.`
+      : `Muka: two helpers changed ${name} in this task (${other.type} "${clip(clean(other.description), 60)}" and ${who}). Two writers on one file overwrite each other: check that file's diff.`,
+  )
+  await ruleHit($, 'helpers', who, `two writers on ${name}: ${who} and ${other.type}`)
+}
+
 /** The line a code-writing helper gets when there is a plan. */
 export const planPieceLine = (plan: string): string =>
   `The plan for the whole task is at ${plan}. Your piece's Goal, May touch, Must not touch and Done when are there. The shared interfaces between pieces are fixed in it: if one needs to change, report that up instead of changing it.`
@@ -7112,6 +7157,8 @@ export const register: Register = on => {
     verifyFlagged = false
     largeSent = false
     planPath = undefined
+    editors.clear()
+    collided.clear()
     sizingSent = false
     reuseNoted.clear()
     capNoted.clear()
@@ -7754,6 +7801,7 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
         if (path && (e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit')) {
           await recordChange($, path, who, e.tool, args)
+          if (!isScratchPath(path)) await trackWriter($, e.agentId, who, path)
           if (isOutside(path, projectRoot)) await addNotice($, 'outside', who, `${e.tool} ${path} is outside the project folder`)
         }
         // Modes: an interface file edited before the mode's skill was loaded.
@@ -7973,6 +8021,10 @@ ${helperBrief(levelOf(list, e.parentAgentId))}` }
       // A new prompt from you: drop the finished subagents and the files list, keep any
       // subagent still running; the notices stay until cleared.
       await update($, agents, list => list.filter(a => a.status === 'running'))
+      // Who wrote what: only the helpers still at work carry over.
+      const stillRunning = new Set((await read($, agents)).map(a => a.id))
+      for (const [key, ids] of editors) editors.set(key, new Set([...ids].filter(id => stillRunning.has(id))))
+      collided.clear()
       await update($, changes, () => [])
       await update($, selected, () => '')
       await update($, activity, () => [])
