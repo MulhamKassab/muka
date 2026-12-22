@@ -4744,6 +4744,13 @@ const runningHelpers = (list: SubAgent[]): string =>
     .map(a => `${a.type} ("${clip(clean(a.description), 60)}")`)
     .join(', ')
 
+/** The line a code-writing helper gets when there is a plan. */
+export const planPieceLine = (plan: string): string =>
+  `The plan for the whole task is at ${plan}. Your piece's Goal, May touch, Must not touch and Done when are there. The shared interfaces between pieces are fixed in it: if one needs to change, report that up instead of changing it.`
+
+/** The line a reviewer or checker gets. */
+export const planReviewLine = (plan: string): string => `The plan for this task is at ${plan}: review the work against each piece's Done-when lines there.`
+
 /** What the summary of a compaction is asked to keep. */
 export const compactKeepNote = (plan: string | undefined, running: string): string =>
   `In the summary, keep ${[
@@ -7368,6 +7375,11 @@ ${largeText(rulesOff)}`)
 
 ${helperBrief(levelOf(list, e.parentAgentId))}` }
         }
+      }
+      // The plan Main wrote: a builder reads its piece there, a reviewer the Done-when lines.
+      if (ruleOn('large') && planPath !== undefined && e.subagentType !== 'fork') {
+        const line = /reviewer|checker/i.test(e.subagentType) ? planReviewLine(planPath) : READERS.has(e.subagentType) ? undefined : planPieceLine(planPath)
+        if (line) call = { ...call, prompt: `${call.prompt}\n\n${line}` }
       }
       // The modes switched on: a helper that writes code gets one line per mode, whatever the rules say.
       if (modesOn.length > 0 && !READERS.has(e.subagentType) && e.subagentType !== 'fork') {

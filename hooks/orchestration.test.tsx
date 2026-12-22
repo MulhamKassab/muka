@@ -135,4 +135,18 @@ test('O2: a helper\'s own compaction is left alone', async ($, on) => {
   expect(compacted(await call($, { tool: 'Grep', pattern: 'a' }))).toEqual([])
 })
 
+test('O3: a builder is pointed at its piece in the plan, a reviewer at the Done-when lines, an Explore at neither', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await spawn($, 'builder')
+  expect(seen.prompts[0]).not.toContain('PLAN.md')
+  await writePlan($)
+  await spawn($, 'builder')
+  await spawn($, 'reviewer')
+  await spawn($, 'Explore')
+  expect(seen.prompts[1]).toContain(`The plan for the whole task is at ${PLAN}. Your piece's Goal, May touch, Must not touch and Done when are there.`)
+  expect(seen.prompts[2]).toContain(`The plan for this task is at ${PLAN}: review the work against each piece's Done-when lines there.`)
+  expect(seen.prompts[3]).not.toContain('PLAN.md')
+})
+
 // end
