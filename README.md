@@ -43,7 +43,15 @@ claude plugin install muka@muka
 
 Then, in Claude Code, type `/reload-plugins`, `/muka setup` and `/muka`.
 
-To update later: `git -C ~/muka pull`, `claude plugin marketplace update muka`, `claude plugin update muka@muka`.
+### Updating
+
+Muka has a version number (`/muka version`, and in `/muka status`); `CHANGELOG.md` says what each one changed.
+
+Nothing is checked on its own. `/muka update`, or **Check for updates** in the Menu, compares the installed copy with `main` of this repository and lists what differs. It uses git, and your GitHub sign-in for the private repository (`gh auth login`).
+
+- **A plain folder** (for example `~/.claude/mods/muka`): `/muka update now`, or **Update to …** in the Menu (press twice), backs up every file it will replace or remove to `~/.claude/backups/muka-update-<time>/`, then writes the new ones. Type `/reload-plugins` afterwards. `/muka update undo` puts the files back.
+- **A git clone:** `git -C <folder> pull`, then `/reload-plugins`.
+- **A marketplace install** (the steps above): `git -C ~/muka pull`, `claude plugin marketplace update muka`, `claude plugin update muka@muka`, `/reload-plugins`.
 
 To remove what setup installed, type `/muka setup undo`; `/muka all off` switches off the panel and the rules without uninstalling.
 
@@ -73,6 +81,8 @@ To remove what setup installed, type `/muka setup undo`; `/muka all off` switche
 | `/muka recap` / `/muka recap yesterday` | The day's finished prompts |
 | `/muka report` / `/muka report 14` | Efficiency over the last 7 (or up to 14) days, with suggestions |
 | `/muka cache` / `/muka cache ttl 5` | The prompt cache: TTL, minutes left and the last turn's hit rate; set the TTL in minutes (60 by default) |
+| `/muka version` | The installed version |
+| `/muka update` / `/muka update now` / `/muka update undo` | Compare the installed copy with GitHub; apply what changed, after a backup; put the files back |
 | `/muka audit` | Enabled plugins with no recorded use, and the most used ones (never changes your settings) |
 | `/muka nudges on` / `/muka nudges off` | Tell the agent about waste as it happens (on by default) |
 | `/muka models on` / `/muka models off` | Stop clear model waste for helpers (off by default) |
@@ -230,6 +240,7 @@ The ☰ **Menu** tab (right after the Bridge, on every surface; `/muka menu` ope
 - **Actions:** Wrap up all, Stop helpers, Verify, Handoff, Compact hint.
 - **Info:** Status, Cache, Caps, Audit, Recap today, Recap yesterday, Rules list, Modes list. Their text prints in a result area under the buttons (with a Clear button).
 - **Tools:** REA status, REA setup, REA doctor, Setup, Setup undo. REA setup and Setup undo need a second press within 10 seconds (the label reads `Press again to confirm`).
+- **Updates** (the title shows the version): Check for updates. When it finds a newer copy that Muka may write, **Update to …** appears, and needs the same second press.
 
 The Bridge's Controls also carry a ✂️ Trim toggle and its Actions a 📝 Handoff button.
 
@@ -309,9 +320,9 @@ Apart from the delete guard, the model guard, the wake guard, pings, the webhook
 
 Muka runs inside Claude Code as a plugin. Everything it does:
 
-- **Network:** none by default. The one exception is the webhook, and only after you set it with `/muka webhook <https address>`: Muka then sends one short https request to that address when a question has waited 15 seconds, a long task finishes, or Main reports a problem it could not fix. The request says only "A question is waiting", "A task finished after …" or "A problem was reported". With `/muka webhook text on` it also carries the project folder's name and the first words of the question, prompt or problem, with secrets masked. `/muka webhook off` stops it. The address is kept in Claude Code's plugin store and is shown by its host name only.
-- **Programs it runs:** only `npx rea-agents …`, and only when you type `/muka rea setup` or `/muka rea doctor`. They run in your home folder, so nothing in a project decides what runs.
-- **Files it writes:** when output trimming applies (auto or on), the full text of each trimmed output to `~/.claude/muka-outputs` (100 files shared by all your chats, rotating; the text is whole, so a command that prints a secret leaves it there until its file is used again). One small status file per chat in `~/.claude/muka/live` for Muka Phone (the first 120 characters of the last prompt and the latest steps and file names, with secrets masked); `/muka live off` stops it, and old files stay until you delete them. And only during `/muka setup` and `/muka setup undo`: the helper agents in `~/.claude/agents`, the verify skill in `~/.claude/skills/verify`, `~/.claude/statusline.js`, `~/.claude/settings.json`, and backups of whatever they replace in `~/.claude/backups`. Its own state (panel views, the prompt log for `/muka recap` and `/muka report`, kept 14 days, and, while task memory is on, the last 60 remembered tasks per project) lives in Claude Code's plugin store.
+- **Network:** none by default. There are two exceptions. The first is an update check: only when you press Check for updates or Update, or type `/muka update`, git fetches `https://github.com/MulhamKassab/muka`, signed in with the token the GitHub CLI hands it (Muka never sees it). The second is the webhook, and only after you set it with `/muka webhook <https address>`: Muka then sends one short https request to that address when a question has waited 15 seconds, a long task finishes, or Main reports a problem it could not fix. The request says only "A question is waiting", "A task finished after …" or "A problem was reported". With `/muka webhook text on` it also carries the project folder's name and the first words of the question, prompt or problem, with secrets masked. `/muka webhook off` stops it. The address is kept in Claude Code's plugin store and is shown by its host name only.
+- **Programs it runs:** `npx rea-agents …`, only when you type `/muka rea setup` or `/muka rea doctor`; and `git` (which runs `gh auth token`), only when you check for or apply an update, or undo one. They run in your home folder, so nothing in a project decides what runs.
+- **Files it writes:** when output trimming applies (auto or on), the full text of each trimmed output to `~/.claude/muka-outputs` (100 files shared by all your chats, rotating; the text is whole, so a command that prints a secret leaves it there until its file is used again). One small status file per chat in `~/.claude/muka/live` for Muka Phone (the first 120 characters of the last prompt and the latest steps and file names, with secrets masked); `/muka live off` stops it, and old files stay until you delete them. And only during `/muka setup` and `/muka setup undo`: the helper agents in `~/.claude/agents`, the verify skill in `~/.claude/skills/verify`, `~/.claude/statusline.js`, `~/.claude/settings.json`, and backups of whatever they replace in `~/.claude/backups`. An update keeps its git folder in `~/.claude/muka/update`; `/muka update now` writes the plugin folder and a backup in `~/.claude/backups/muka-update-<time>/`. Its own state (panel views, the prompt log for `/muka recap` and `/muka report`, kept 14 days, and, while task memory is on, the last 60 remembered tasks per project) lives in Claude Code's plugin store.
 - **Files it reads:** your settings during setup, `~/.claude.json` and `~/.claude/skills` for `/muka rea`, and the files the agents change (to show their diffs).
 - **Model calls:** one, the 💡 Reflect review, and only when you press it.
 - **What it changes in a conversation:** the rules block at the start of a chat (while smart is on), a short note per mode you switched on (and one line in place of a mode skill's text while that mode is off), short notes added after tool results (waste nudges, budget warnings, your steering notes), a short brief added to the task of a helper that writes code, one short note naming files from an earlier task while task memory is on, a skipped wake of a helper that has already reported (the wake guard, `/muka wakes off` stops it), a helper's model when you turn the model guard on, and a refused shell command when you turn the delete guard on and answer Block.
